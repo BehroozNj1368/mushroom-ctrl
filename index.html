@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0f766e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>سامانه هوشمند پرورش قارچ</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- صفحه ورود امنیتی (در صورت فعال بودن رمز عبور) -->
+<div id="loginOverlay" class="overlay hidden">
+  <div class="modal-card">
+    <div class="brand-logo">
+      <img src="icon.svg" alt="" width="56" height="56">
+    </div>
+    <h2>ورود به سامانه هوشمند سالن</h2>
+    <p class="muted" id="loginSubText">برای دسترسی به کنترل‌ها و گزارش‌ها، رمز عبور ۴ رقمی دستگاه را وارد کنید.</p>
+    <div class="field">
+      <label>رمز ورود ۴ رقمی (مشترک وب‌اپ و پنل روی برد)</label>
+      <div class="pass-wrap">
+        <input type="password" id="loginPass" inputmode="numeric" maxlength="16" placeholder="رمز ۴ رقمی (مثلاً 1234)">
+        <button type="button" class="btn-eye" onclick="togglePassVis('loginPass', this)" aria-label="نمایش رمز"></button>
+      </div>
+    </div>
+    <div id="loginErr" class="err-txt hidden"></div>
+    <button class="btn primary full" onclick="doLogin()">ورود به سامانه</button>
+    <button class="btn outline full mt-8" onclick="openMqttPairingModal()">اتصال از راه دور با اینترنت (MQTT)</button>
+    <button class="btn outline full mt-8" onclick="openOfflineSmsModal()">کنترل پیامکی از راه دور (آفلاین)</button>
+  </div>
+</div>
+
+<!-- بنر شفاف وضعیت قطع ارتباط برای راهنمایی و اتصال مجدد یا کنترل پیامکی -->
+<div id="offlineReconnectBar" class="offline-bar hidden">
+  <span id="offlineReconnectText">ارتباط با ماژول برقرار نیست.</span>
+  <div class="row-compact">
+    <button class="btn-ack" onclick="reconnectNow()">تلاش مجدد</button>
+    <button class="btn-ack" onclick="openMqttPairingModal()">تنظیم اتصال</button>
+    <button class="btn-ack" onclick="openOfflineSmsModal()">پیامک</button>
+  </div>
+</div>
+
+<!-- پنجره مودال عمومی (تایید دومرحله‌ای، پیش‌نمایش و ویرایش برنامه، کنترل پیامکی آفلاین) -->
+<div id="modalOverlay" class="overlay hidden">
+  <div class="modal-card" id="modalBox"></div>
+</div>
+
+<!-- اعلان شناور بالای صفحه -->
+<div id="toast" class="toast hidden"></div>
+
+<!-- نوار وضعیت ثابت بالای صفحه -->
+<header class="topbar">
+  <div class="topbar-row">
+    <div class="topbar-title">
+      <span id="hdrDateTime" class="mono-fa">۱۴۰۵/۰۹/۰۵ | ۱۴:۰۰</span>
+    </div>
+    <div class="hdr-right">
+      <span id="hdrConnModeBadge" class="net-chip conn-direct" onclick="openMqttPairingModal()" title="حالت اتصال فعلی (مستقیم یا اینترنت)">مستقیم</span>
+      <span id="hdrWifiBadge" class="net-chip">شبکه</span>
+      <span id="hdrSimBadge" class="net-chip" title="وضعیت سیم‌کارت">
+        <span class="sig-bars" id="hdrSimBars"><i></i><i></i><i></i><i></i></span>
+        <span id="hdrSimText">سیم‌کارت</span>
+      </span>
+      <div id="hdrClimateBadge" class="badge badge-idle">آماده‌باش (شرایط مطلوب)</div>
+    </div>
+  </div>
+  <div class="topbar-sub">
+    <div class="pill-group">
+      <span id="hdrCyclePill" class="pill pill-cycle" onclick="onCyclePillClick()">بدون دوره کشت فعال</span>
+      <span id="hdrProgPill" class="pill pill-prog hidden"></span>
+    </div>
+    <div class="row-compact">
+      <button class="btn-chip" onclick="openOfflineSmsModal()">کنترل پیامکی</button>
+      <button id="hdrVisitBtn" class="btn-chip" onclick="toggleVisitQuick()">حالت بازدید سالن</button>
+    </div>
+  </div>
+  <div id="hdrAlertBanner" class="alert-banner hidden">
+    <span id="hdrAlertText">هشدار</span>
+    <button class="btn-ack" onclick="ackAlarms()">تأیید و ساکت کردن هشدار</button>
+  </div>
+</header>
+
+<!-- بدنه اصلی ۵ تب -->
+<main class="main-wrap">
+
+  <!-- تب ۱: داشبورد -->
+  <section id="tab-0" class="tab-page active">
+    <div class="card">
+      <div class="card-head">
+        <h3>سنسورهای زنده سالن</h3>
+        <span id="hdrLiveDot" class="live-dot">زنده</span>
+      </div>
+      <div class="sensor-grid">
+        <div class="stat-box accent-teal">
+          <div class="stat-lbl">دمای هوای سالن</div>
+          <div class="stat-val" id="sHallTemp">--</div>
+        </div>
+        <div class="stat-box accent-blue">
+          <div class="stat-lbl">رطوبت نسبی سالن</div>
+          <div class="stat-val" id="sHallHum">--</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-lbl">نقطه شبنم</div>
+          <div class="stat-val sm" id="sDew">--</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-lbl">دما و رطوبت اتاقک تأسیسات</div>
+          <div class="stat-val sm" id="sChambTemp">--</div>
+          <div class="stat-sub" id="sChambHum">رطوبت: --</div>
+        </div>
+      </div>
+      <div class="bed-strip">
+        <div class="bed-main">
+          <span id="sBedLabel">دمای فعلی بستر (کمترین / بیشترین):</span>
+          <strong id="sBedRange"><span id="sBedMin">--</span> تا <span id="sBedMax">--</span></strong>
+        </div>
+        <div class="bed-probes" id="sBedProbes"></div>
+      </div>
+      <div id="auxHomeStrip" class="bed-strip hidden mt-8">
+        <div class="bed-main">
+          <span>اتاق مجاور و حسگرهای جانبی:</span>
+        </div>
+        <div class="bed-probes" id="auxHomePills"></div>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <h3>وضعیت و کنترل عملگرهای سالن</h3>
+      <span class="hint">برای تغییر وضعیت یا تنظیمات روی هر کارت بزنید</span>
+    </div>
+    <div id="actuatorsContainer" class="actuators-grid"></div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3>کمینه و بیشینه دما و رطوبت</h3>
+      </div>
+      <div class="seg-bar" id="statsRangeBar">
+        <button class="seg-btn active" onclick="selectStatsRange(1, this)">۲۴ ساعت</button>
+        <button class="seg-btn" onclick="selectStatsRange(2, this)">۴۸ ساعت</button>
+        <button class="seg-btn" onclick="selectStatsRange(3, this)">۷۲ ساعت</button>
+        <button class="seg-btn" onclick="selectStatsRange(7, this)">یک هفته</button>
+      </div>
+      <div id="statsExtremesBox" class="extremes-grid"></div>
+    </div>
+  </section>
+
+  <!-- تب ۲: برنامه‌ها -->
+  <section id="tab-1" class="tab-page">
+    <div class="card">
+      <div class="card-head">
+        <h3>ذخیره تنظیمات فعلی به عنوان برنامه</h3>
+      </div>
+      <p class="muted">استفاده از برنامه کاملاً اختیاری است. با ذخیره برنامه می‌توانید در دوره‌های بعدی با یک کلیک آن را اجرا کنید.</p>
+      <div class="grid-2">
+        <div class="field">
+          <label>نام فارسی برنامه</label>
+          <input type="text" id="newProgName" placeholder="مثلاً: دوره پاییز قارچ">
+        </div>
+        <div class="field">
+          <label>سقف بحرانی دمای بستر (درجه)</label>
+          <input type="number" step="0.5" id="newProgCompostMax" placeholder="۲۸.۰">
+        </div>
+      </div>
+      <button class="btn primary full" onclick="saveNewProgram()">ذخیره برنامه جدید</button>
+      <div class="mt-8">
+        <button class="btn outline full" onclick="clearActiveProgram()">خروج از برنامه (بازگشت به تنظیمات دستی)</button>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <h3>برنامه‌های ذخیره‌شده روی کارت حافظه</h3>
+    </div>
+    <div id="programsList" class="stack-list"></div>
+  </section>
+
+  <!-- تب ۳: گزارشات، دوره‌های کشت و بخش مالی -->
+  <section id="tab-2" class="tab-page">
+    <div class="card">
+      <div class="card-head">
+        <h3>بازه ثبت خودکار اطلاعات روی کارت حافظه</h3>
+      </div>
+      <div class="seg-bar wrap" id="logIntervalBar">
+        <button class="seg-btn" onclick="setLogInterval(1)">هر ۱ دقیقه</button>
+        <button class="seg-btn" onclick="setLogInterval(5)">هر ۵ دقیقه</button>
+        <button class="seg-btn" onclick="setLogInterval(10)">هر ۱۰ دقیقه</button>
+        <button class="seg-btn" onclick="setLogInterval(15)">هر ۱۵ دقیقه</button>
+        <button class="seg-btn" onclick="setLogInterval(30)">هر ۳۰ دقیقه</button>
+        <button class="seg-btn" onclick="setLogInterval(60)">هر ۶۰ دقیقه</button>
+      </div>
+    </div>
+
+    <!-- گزارش زنده رخدادها و تغییرات سیستم (معادل فارسی سریال مانیتور) -->
+    <div class="set-acc" id="acc-evlog">
+      <div class="set-acc-head" onclick="toggleSetAcc('acc-evlog')">
+        <div>
+          <div class="set-acc-title">گزارش زنده تغییرات و عملکرد سیستم</div>
+          <div class="set-acc-sub" id="sub-evlog">ذخیره دائمی روی کارت حافظه (/events.csv) — مستقل از دوره‌های کشت</div>
+        </div>
+        <span class="set-acc-chev">▼</span>
+      </div>
+      <div class="set-acc-body">
+        <div class="seg-bar wrap" id="evCatBar">
+          <button class="seg-btn active" onclick="setEvLogFilter(-1, this)">همه</button>
+          <button class="seg-btn" onclick="setEvLogFilter(2, this)">عملگرها</button>
+          <button class="seg-btn" onclick="setEvLogFilter(1, this)">اقلیم</button>
+          <button class="seg-btn" onclick="setEvLogFilter(3, this)">پیامک و شبکه</button>
+          <button class="seg-btn" onclick="setEvLogFilter(4, this)">هشدارها</button>
+          <button class="seg-btn" onclick="setEvLogFilter(0, this)">سیستم</button>
+        </div>
+
+        <div id="evRelayFilterRow" class="seg-bar wrap hidden mt-8">
+          <button class="seg-btn sm-chip active" onclick="setEvRelayFilter(-1, this)">همه عملگرها</button>
+          <button class="seg-btn sm-chip" onclick="setEvRelayFilter(0, this)">۱: فن کولر</button>
+          <button class="seg-btn sm-chip" onclick="setEvRelayFilter(1, this)">۲: پمپ کولر</button>
+          <button class="seg-btn sm-chip" onclick="setEvRelayFilter(2, this)">۳: هواکش</button>
+          <button class="seg-btn sm-chip" onclick="setEvRelayFilter(3, this)">۴: مهپاش</button>
+          <button class="seg-btn sm-chip" onclick="setEvRelayFilter(4, this)">۵: بخاری</button>
+          <button class="seg-btn sm-chip" onclick="setEvRelayFilter(5, this)">۶: هوای تازه</button>
+          <button class="seg-btn sm-chip" onclick="setEvRelayFilter(6, this)">۷: کمکی</button>
+          <button class="seg-btn sm-chip" onclick="setEvRelayFilter(7, this)">۸: روشنایی</button>
+        </div>
+
+        <div class="ev-date-bar mt-8">
+          <div class="grid-2">
+            <div class="field">
+              <label>از تاریخ شمسی</label>
+              <input type="text" id="evFromDate" dir="ltr" placeholder="مثلاً 1405/09/01">
+            </div>
+            <div class="field">
+              <label>تا تاریخ شمسی</label>
+              <input type="text" id="evToDate" dir="ltr" placeholder="مثلاً 1405/09/07">
+            </div>
+          </div>
+          <div class="btn-row mt-8">
+            <button class="btn ghost sm" onclick="evPresetToday()">امروز</button>
+            <button class="btn ghost sm" onclick="evPresetDays(7)">۷ روز اخیر</button>
+            <button class="btn primary sm" onclick="applyEvDateFilter()">جستجو در تاریخچه</button>
+            <button class="btn outline sm" onclick="resetEvDateFilter()">حالت زنده</button>
+          </div>
+        </div>
+
+        <div class="btn-row mt-8">
+          <button class="btn outline sm" onclick="loadEventLogs(true)">بروزرسانی</button>
+          <button class="btn danger-outline sm" onclick="clearEventLogs()">پاک‌سازی فهرست</button>
+        </div>
+        <div id="evLogsList" class="ev-log-box mt-8">
+          <p class="muted">در حال بارگذاری رخدادهای سیستم...</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3>مدیریت دوره کشت فعلی</h3>
+      </div>
+      <div id="cycleControlBox"></div>
+    </div>
+
+    <div id="cyclesManagerArea">
+      <div class="section-head">
+        <h3>لیست دوره‌های کشت ثبت‌شده</h3>
+      </div>
+      <div id="cyclesList" class="stack-list"></div>
+    </div>
+
+    <div id="cycleDetailView" class="hidden"></div>
+  </section>
+
+  <!-- تب ۴: یادداشت‌های روزانه -->
+  <section id="tab-3" class="tab-page">
+    <div class="card">
+      <div class="card-head">
+        <h3>ثبت یادداشت روزانه جدید</h3>
+      </div>
+      <div class="field">
+        <label>دوره کشت انتخاب‌شده</label>
+        <select id="journalCycleSelect" onchange="loadJournalNotes()"></select>
+      </div>
+      <div class="field">
+        <label>متن یادداشت (تاریخ و ساعت شمسی خودکار ثبت می‌شود)</label>
+        <textarea id="journalText" rows="3" placeholder="مثلاً: خاک‌دهی سالن انجام شد و آبیاری اول شروع گردید..."></textarea>
+      </div>
+      <button class="btn primary full" onclick="addJournalNote()">ثبت یادداشت</button>
+    </div>
+
+    <div class="section-head">
+      <h3>فهرست یادداشت‌های ثبت‌شده</h3>
+    </div>
+    <div id="journalList" class="stack-list"></div>
+  </section>
+
+  <!-- تب ۵: تنظیمات کشویی و سلامت سیستم -->
+  <section id="tab-4" class="tab-page">
+
+    <!-- ۱. امنیت -->
+    <div class="set-acc" id="acc-sec">
+      <div class="set-acc-head" onclick="toggleSetAcc('acc-sec')">
+        <div>
+          <div class="set-acc-title">امنیت ورود به سامانه</div>
+          <div class="set-acc-sub" id="sub-sec">تنظیم رمز عبور پنل مدیریت</div>
+        </div>
+        <span class="set-acc-chev">▼</span>
+      </div>
+      <div class="set-acc-body">
+        <div class="field">
+          <label>رمز یکپارچه ۴ رقمی (مشترک بین وب‌اپ محلی، اینترنتی و منوی OLED روی برد؛ برای حذف قفل خالی ذخیره کنید)</label>
+          <div class="pass-wrap">
+            <input type="password" id="setWebPass" inputmode="numeric" maxlength="4" placeholder="مثلاً 1234 (دقیقاً ۴ رقم)">
+            <button type="button" class="btn-eye" onclick="togglePassVis('setWebPass', this)" aria-label="نمایش رمز"></button>
+          </div>
+        </div>
+        <div class="info-note">با فعال کردن این رمز، علاوه بر وب‌اپ (تا ۱۲ کاربر هم‌زمان)، ورود به تنظیمات روی نمایشگر ماژول و فرمان‌های اینترنتی نیز با همین پین ۴ رقمی در خود ماژول قفل و بررسی می‌شود.</div>
+        <div class="row-gap">
+          <button class="btn primary" onclick="savePasswordSetting()">ذخیره رمز عبور</button>
+          <button id="btnLogout" class="btn danger-outline hidden" onclick="doLogout()">خروج از حساب کاربری</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ۲. ساعت و تاریخ -->
+    <div class="set-acc" id="acc-rtc">
+      <div class="set-acc-head" onclick="toggleSetAcc('acc-rtc')">
+        <div>
+          <div class="set-acc-title">ساعت و تاریخ دستگاه</div>
+          <div class="set-acc-sub" id="sub-rtc">همگام‌سازی خودکار و دستی</div>
+        </div>
+        <span class="set-acc-chev">▼</span>
+      </div>
+      <div class="set-acc-body">
+        <div class="switch-row">
+          <span>تنظیم خودکار ساعت به محض اتصال گوشی</span>
+          <input type="checkbox" id="chkAutoSync" class="chk" onchange="saveAutoSyncToggle()">
+        </div>
+        <button class="btn outline full mt-8" onclick="syncTimeWithPhone(true)">همگام‌سازی فوری با ساعت گوشی</button>
+        <div class="divider"></div>
+        <p class="muted">تنظیم دستی تاریخ شمسی و ساعت:</p>
+        <div class="grid-5">
+          <div class="field"><label>سال</label><input type="number" id="rtcY" min="1390" max="1450"></div>
+          <div class="field"><label>ماه</label><input type="number" id="rtcM" min="1" max="12"></div>
+          <div class="field"><label>روز</label><input type="number" id="rtcD" min="1" max="31"></div>
+          <div class="field"><label>ساعت</label><input type="number" id="rtcH" min="0" max="23"></div>
+          <div class="field"><label>دقیقه</label><input type="number" id="rtcMin" min="0" max="59"></div>
+        </div>
+        <button class="btn primary full" onclick="saveManualRtc()">ثبت تاریخ و ساعت دستی</button>
+      </div>
+    </div>
+
+    <!-- ۳. تنظیمات ارتباط با ماژول، وای‌فای و اینترنت (ساده و مرتب) -->
+    <div class="set-acc" id="acc-wifi">
+      <div class="set-acc-head" onclick="toggleSetAcc('acc-wifi')">
+        <div>
+          <div class="set-acc-title">ارتباط با ماژول، وای‌فای و اینترنت</div>
+          <div class="set-acc-sub" id="sub-wifi">نوع اتصال، جست‌وجوی وای‌فای و تنظیمات پیشرفته</div>
+        </div>
+        <span class="set-acc-chev">▼</span>
+      </div>
+      <div class="set-acc-body">
+        <div id="wifiDeviceNetInfo" class="info-note">وضعیت اتصال: در حال بررسی...</div>
+
+        <div class="sub-grp-title mt-8">نوع اتصال این برنامه به ماژول</div>
+        <div class="tri-switch" id="appConnPrefBar">
+          <button type="button" class="tri-btn active-auto" id="prefBtnAuto" onclick="setAppConnPref('auto')">خودکار (پیشنهادی)</button>
+          <button type="button" class="tri-btn" id="prefBtnDirect" onclick="setAppConnPref('direct')">فقط مستقیم</button>
+          <button type="button" class="tri-btn" id="prefBtnMqtt" onclick="setAppConnPref('mqtt')">فقط اینترنتی</button>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn outline sm" onclick="reconnectNow()">تلاش مجدد برای اتصال</button>
+          <button type="button" class="btn ghost sm" onclick="showQrPairingModal()">کد اتصال / QR</button>
+        </div>
+
+        <div id="wifiRemoteOnlyNote" class="info-note hidden mt-8">برای جست‌وجو یا تغییر تنظیمات وای‌فای برد، ابتدا در کنار ماژول به‌صورت مستقیم متصل شوید.</div>
+
+        <div class="sub-acc-list mt-8">
+          <!-- زیرمنوی ۱: جست‌وجوی وای‌فای اطراف و اتصال برد به مودم -->
+          <div class="sub-acc" id="subacc-modem">
+            <div class="sub-acc-head" onclick="toggleWifiSubAcc('subacc-modem')">
+              <div>
+                <div class="sub-acc-title">جست‌وجوی وای‌فای اطراف و اتصال به مودم</div>
+                <div class="sub-acc-sub" id="sub-wifi-modem">اسکن شبکه‌های 2.4GHz، تست رمز و بانک وای‌فای</div>
+              </div>
+              <span class="sub-acc-chev">▼</span>
+            </div>
+            <div class="sub-acc-body">
+              <div id="wifiDirectControls" class="wifi-direct-only">
+                <button class="btn outline full" id="btnScanWifi" onclick="scanWifiNetworks()">جست‌وجوی شبکه‌های وای‌فای اطراف (2.4GHz)</button>
+                <div id="wifiScanResults" class="wifi-list mt-8"></div>
+                <div class="grid-2 mt-8">
+                  <div class="field">
+                    <label>نام شبکه انتخاب‌شده یا دستی</label>
+                    <input type="text" id="setWifiSsid" placeholder="نام مودم یا هات‌اسپات">
+                  </div>
+                  <div class="field">
+                    <label>رمز شبکه وای‌فای</label>
+                    <div class="pass-wrap">
+                      <input type="password" id="setWifiPass" placeholder="رمز عبور وای‌فای">
+                      <button type="button" class="btn-eye" onclick="togglePassVis('setWifiPass', this)" aria-label="نمایش رمز"></button>
+                    </div>
+                  </div>
+                </div>
+                <div id="wifiTestStatus" class="info-note hidden mt-8"></div>
+                <button class="btn primary full mt-8" id="btnTestWifi" onclick="testAndConnectWifi()">تست صحت رمز، اتصال و ذخیره در بانک وای‌فای</button>
+                <div class="divider"></div>
+              </div>
+              <div class="sub-grp-title">بانک وای‌فای‌های ذخیره‌شده (۵ شبکه برد + آرشیو SD)</div>
+              <div class="hint" id="wifiBankMeta">در هنگام قطعی، برد خودکار به در دسترس‌ترین شبکه این فهرست وصل می‌شود.</div>
+              <div id="wifiBankList" class="wifi-list mt-8"></div>
+            </div>
+          </div>
+
+          <!-- زیرمنوی ۲: تنظیمات پیشرفته (IP، هات‌اسپات، رادیو برد، کلید و سرور اینترنت) -->
+          <div class="sub-acc" id="subacc-adv">
+            <div class="sub-acc-head" onclick="toggleWifiSubAcc('subacc-adv')">
+              <div>
+                <div class="sub-acc-title">تنظیمات پیشرفته (IP، هات‌اسپات، کلید امن و سرور اینترنت)</div>
+                <div class="sub-acc-sub" id="sub-wifi-adv">تنظیم آدرس ماژول، رادیوی برد، بروکر MQTT و QR Code</div>
+              </div>
+              <span class="sub-acc-chev">▼</span>
+            </div>
+            <div class="sub-acc-body">
+              <div class="sub-grp-title">نشانی مستقیم ماژول در این برنامه (برای فایل یا مودم)</div>
+              <div class="field">
+                <label>آدرس شبکه مستقیم برد (پیش‌فرض: http://192.168.4.1)</label>
+                <div class="row-gap">
+                  <input type="text" id="setDirectUrl" dir="ltr" placeholder="http://192.168.4.1">
+                  <button type="button" class="btn outline sm" onclick="saveDirectUrlSetting()">ذخیره آدرس</button>
+                </div>
+              </div>
+
+              <div class="wifi-direct-only">
+                <div class="divider"></div>
+                <div class="sub-grp-title">رادیو و حالت شبکه روی خود برد</div>
+                <div class="btn-row">
+                  <button class="btn primary sm" onclick="toggleWifiRadioNow(true)">روشن فوری وای‌فای</button>
+                  <button class="btn danger-outline sm" onclick="toggleWifiRadioNow(false)">خاموش فوری (حداقل برق)</button>
+                </div>
+                <div class="field mt-8">
+                  <label>حالت شبکه روی برد</label>
+                  <select id="setWifiNetMode">
+                    <option value="0">ترکیبی هوشمند (مودم + هات‌اسپات هم‌زمان - پیش‌فرض)</option>
+                    <option value="1">فقط هات‌اسپات مستقیم خود دستگاه (۱۹۲.۱۶۸.۴.۱)</option>
+                    <option value="2">فقط مودم سالن (هات‌اسپات برد خاموش)</option>
+                  </select>
+                </div>
+                <div class="switch-row mt-8">
+                  <span>وای‌فای هنگام روشن شدن برد فعال باشد (در غیر این صورت درخواستی)</span>
+                  <input type="checkbox" id="chkWifiAlwaysOn" class="chk">
+                </div>
+                <div class="field mt-8">
+                  <label>خاموشی خودکار در حالت درخواستی</label>
+                  <select id="setWifiAutoOff">
+                    <option value="0">غیرفعال (بدون خاموشی خودکار)</option>
+                    <option value="15">پس از ۱۵ دقیقه</option>
+                    <option value="30">پس از ۳۰ دقیقه</option>
+                    <option value="60">پس از ۶۰ دقیقه</option>
+                  </select>
+                </div>
+                <button class="btn primary full" onclick="saveWifiModeSettings()">ذخیره حالت شبکه برد</button>
+
+                <div class="divider"></div>
+                <div class="sub-grp-title">نام و رمز هات‌اسپات مستقیم برد</div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label>نام هات‌اسپات دستگاه</label>
+                    <input type="text" id="setApSsid" placeholder="نام هات‌اسپات">
+                  </div>
+                  <div class="field">
+                    <label>رمز هات‌اسپات (حداقل ۸ کاراکتر)</label>
+                    <div class="pass-wrap">
+                      <input type="password" id="setApPass" placeholder="رمز هات‌اسپات">
+                      <button type="button" class="btn-eye" onclick="togglePassVis('setApPass', this)" aria-label="نمایش رمز"></button>
+                    </div>
+                  </div>
+                </div>
+                <button class="btn outline full" onclick="saveHotspotSettings()">ذخیره نام و رمز هات‌اسپات</button>
+              </div>
+
+              <div class="divider"></div>
+              <div class="sub-grp-title">اینترنت از راه دور (MQTT) و اشتراک‌گذاری</div>
+              <div id="mqttConnSummary" class="info-note">وضعیت اتصال اینترنتی: غیرفعال</div>
+              <div class="switch-row mt-8"><span>فعال‌سازی کنترل از راه دور با اینترنت (MQTT)</span><input type="checkbox" id="chkMqttEn" class="chk"></div>
+              <div class="btn-row mt-8">
+                <button class="btn primary sm" onclick="saveMqttSettings()">ذخیره وضعیت اینترنت</button>
+                <button class="btn outline sm" onclick="showQrPairingModal()">نمایش QR Code</button>
+                <button class="btn ghost sm" onclick="copyPwaPairingLink()">کپی کد</button>
+                <button class="btn ghost sm" onclick="sharePwaPairingLink()">ارسال به گوشی</button>
+              </div>
+
+              <details class="adv-details mt-8">
+                <summary>تنظیمات فنی سرور بروکر، کلید رمزنگاری و ورود دستی کد</summary>
+                <div class="grid-2">
+                  <div class="field">
+                    <label>سرور کارگزار (Broker Host)</label>
+                    <input type="text" id="setMqttHost" dir="ltr" placeholder="broker.emqx.io">
+                  </div>
+                  <div class="field">
+                    <label>پورت TCP دستگاه</label>
+                    <input type="number" id="setMqttPort" dir="ltr" min="1" max="65535" placeholder="1883">
+                  </div>
+                </div>
+                <div class="field">
+                  <label>نشانی وب‌سوکت اپلیکیشن آنلاین (WSS/WS)</label>
+                  <input type="text" id="setMqttWsUrl" dir="ltr" placeholder="wss://broker.emqx.io:8084/mqtt">
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label>نام کاربری کارگزار (اختیاری)</label>
+                    <input type="text" id="setMqttUser" dir="ltr" placeholder="در کارگزار عمومی خالی بماند">
+                  </div>
+                  <div class="field">
+                    <label>رمز کارگزار (اختیاری)</label>
+                    <div class="pass-wrap">
+                      <input type="password" id="setMqttPass" dir="ltr" placeholder="رمز کارگزار">
+                      <button type="button" class="btn-eye" onclick="togglePassVis('setMqttPass', this)" aria-label="نمایش رمز"></button>
+                    </div>
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label>شناسه اختصاصی دستگاه (Device ID)</label>
+                    <input type="text" id="setMqttDevId" dir="ltr" placeholder="mh_xxxxxx">
+                  </div>
+                  <div class="field">
+                    <label>کلید رمزنگاری AES-128 (۳۲ کاراکتر Hex)</label>
+                    <div class="pass-wrap">
+                      <input type="password" id="setMqttKeyHex" dir="ltr" placeholder="32 hex chars">
+                      <button type="button" class="btn-eye" onclick="togglePassVis('setMqttKeyHex', this)" aria-label="نمایش رمز"></button>
+                    </div>
+                  </div>
+                </div>
+                <div class="btn-row">
+                  <button class="btn outline sm" onclick="regenMqttKey()">تولید کلید امن جدید</button>
+                  <button class="btn ghost sm" onclick="openMqttPairingModal()">تنظیم دستی در گوشی</button>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ۴. نمایشگر و بازر -->
+    <div class="set-acc" id="acc-oled">
+      <div class="set-acc-head" onclick="toggleSetAcc('acc-oled')">
+        <div>
+          <div class="set-acc-title">نمایشگر و بازر</div>
+          <div class="set-acc-sub" id="sub-oled">صدای کلید، آژیر و زمان استندبای صفحه</div>
+        </div>
+        <span class="set-acc-chev">▼</span>
+      </div>
+      <div class="set-acc-body">
+        <div class="switch-row"><span>صدای تیک هنگام فشردن کلیدهای فیزیکی</span><input type="checkbox" id="chkBuzzClick" class="chk"></div>
+        <div class="switch-row"><span>صدای آژیر هنگام هشدار و بحران</span><input type="checkbox" id="chkBuzzAlarm" class="chk"></div>
+        <div class="grid-2 mt-8">
+          <div class="field">
+            <label>بازگشت خودکار به صفحه اول</label>
+            <select id="setOledAutoRet">
+              <option value="0">خاموش</option>
+              <option value="30">۳۰ ثانیه</option>
+              <option value="60">۶۰ ثانیه</option>
+              <option value="90">۹۰ ثانیه</option>
+              <option value="120">۱۲۰ ثانیه</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>خاموشی خودکار صفحه نمایش (استندبای)</label>
+            <select id="setOledStandby">
+              <option value="0">همیشه روشن</option>
+              <option value="1">۱ دقیقه</option>
+              <option value="5">۵ دقیقه</option>
+              <option value="10">۱۰ دقیقه</option>
+              <option value="30">۳۰ دقیقه</option>
+            </select>
+          </div>
+        </div>
+        <div class="switch-row"><span>بیدار شدن خودکار صفحه با هشدار بحرانی</span><input type="checkbox" id="chkOledWakeAlm" class="chk"></div>
+        <div class="switch-row"><span>بیدار شدن خودکار هنگام خروج دما یا رطوبت از محدوده</span><input type="checkbox" id="chkOledWakeRng" class="chk"></div>
+        <div class="btn-row">
+          <button class="btn primary" onclick="saveDisplayBuzzSettings()">ذخیره تنظیمات نمایشگر و بازر</button>
+          <button class="btn outline" onclick="testBuzzerNow()">تست صدای بازر</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ۵. سیم‌کارت و پیامک -->
+    <div class="set-acc" id="acc-sim">
+      <div class="set-acc-head" onclick="toggleSetAcc('acc-sim')">
+        <div>
+          <div class="set-acc-title">سیم‌کارت، پیامک و تماس</div>
+          <div class="set-acc-sub" id="sub-sim">در حال دریافت وضعیت ماژول پیامک...</div>
+        </div>
+        <span class="set-acc-chev">▼</span>
+      </div>
+      <div class="set-acc-body">
+        <div id="smsStatusSummary" class="info-note mb-8">در حال دریافت وضعیت ماژول پیامک...</div>
+        <div class="grid-3">
+          <div class="field"><label>شماره مجاز اول (اصلی)</label><input type="text" id="setSmsNum0" placeholder="مثلاً 09120000000"></div>
+          <div class="field"><label>شماره مجاز دوم</label><input type="text" id="setSmsNum1" placeholder="اختیاری"></div>
+          <div class="field"><label>شماره مجاز سوم</label><input type="text" id="setSmsNum2" placeholder="اختیاری"></div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>رمز ورود موقت مهمان پیامکی (۲۰ دقیقه‌ای)</label>
+            <div class="pass-wrap">
+              <input type="password" id="setSmsGuestPass" placeholder="رمز عددی یا متنی">
+              <button type="button" class="btn-eye" onclick="togglePassVis('setSmsGuestPass', this)" aria-label="نمایش رمز"></button>
+            </div>
+          </div>
+          <div class="field">
+            <label>زبان ارسال پیامک‌ها</label>
+            <select id="setSmsPersian">
+              <option value="1">فارسی</option>
+              <option value="0">انگلیسی</option>
+            </select>
+          </div>
+        </div>
+        <div class="switch-row"><span>هشدار پیامکی بحران دمای بستر</span><input type="checkbox" id="chkSmsCompost" class="chk"></div>
+        <div class="switch-row"><span>هشدار پیامکی خطای سنسور سالن</span><input type="checkbox" id="chkSmsSensor" class="chk"></div>
+        <div class="switch-row"><span>هشدار پیامکی خروج شدید دمای سالن</span><input type="checkbox" id="chkSmsExtreme" class="chk"></div>
+        <div class="switch-row"><span>هشدار قطع و وصل برق شهر</span><input type="checkbox" id="chkSmsPower" class="chk"></div>
+        <div class="switch-row"><span>برقراری تماس صوتی خودکار هنگام بحران با شماره اول</span><input type="checkbox" id="chkSmsCall" class="chk"></div>
+        <div class="switch-row"><span>توقف شماره‌گیری بعدی در صورت رد تماس عمدی زیر ۲۵ ثانیه</span><input type="checkbox" id="chkStopCallReject" class="chk"></div>
+        <div class="grid-3 mt-8">
+          <div class="field"><label>فاصله تذکر پیامکی دوم (دقیقه)</label><input type="number" min="1" max="120" id="setRetry1Min"></div>
+          <div class="field"><label>فاصله تذکر پیامکی سوم (دقیقه)</label><input type="number" min="1" max="240" id="setRetry2Min"></div>
+          <div class="field"><label>تکرار تماس به شماره اول پس از بی‌پاسخی (دقیقه، ۰=خاموش)</label><input type="number" min="0" max="120" id="setCallRedialMin"></div>
+        </div>
+        <div class="btn-row">
+          <button class="btn primary" onclick="saveSmsSettings()">ذخیره تنظیمات پیامک و تماس</button>
+          <button class="btn outline" onclick="sendTestSmsNow()">ارسال پیامک تست</button>
+          <button class="btn ghost" onclick="openOfflineSmsModal()">پنل کنترل پیامکی آفلاین</button>
+        </div>
+        <div class="divider"></div>
+        <h4>استعلام اعتبار مالی سیم‌کارت</h4>
+        <div class="field">
+          <label>کد دستوری اپراتور</label>
+          <input type="text" id="setUssdCode" dir="ltr" placeholder="*140*11#">
+        </div>
+        <div class="btn-row">
+          <button class="btn ghost sm" onclick="document.getElementById('setUssdCode').value='*140*11#'">همراه اول</button>
+          <button class="btn ghost sm" onclick="document.getElementById('setUssdCode').value='*141*1#'">ایرانسل</button>
+          <button class="btn ghost sm" onclick="document.getElementById('setUssdCode').value='*140#'">رایتل</button>
+          <button class="btn primary sm" onclick="runUssdNow()">استعلام اعتبار سیم‌کارت</button>
+        </div>
+        <div id="ussdResultBox" class="info-note mt-8">هنوز استعلامی انجام نشده است.</div>
+        <div class="divider"></div>
+        <div class="sub-grp-title">صندوق پیامک‌های دریافتی (همراه من، اپراتور و همه‌سرشماره‌ها روی SD)</div>
+        <div class="btn-row">
+          <button class="btn outline sm" onclick="loadSmsInboxThreads(true)">بروزرسانی صندوق پیامک</button>
+          <button class="btn danger-outline sm" onclick="clearAllSmsInbox()">پاک‌سازی کل صندوق</button>
+        </div>
+        <div id="smsInboxBox" class="inbox-wrap mt-8">
+          <p class="muted">برای مشاهده پیامک‌های دریافتی روی بروزرسانی بزنید.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ۵-ب. اتاق مجاور و سنسورهای امنیتی/جانبی -->
+    <div class="set-acc" id="acc-aux">
+      <div class="set-acc-head" onclick="toggleSetAcc('acc-aux')">
+        <div>
+          <div class="set-acc-title">اتاق مجاور و حسگرهای جانبی (دما، حرکتی، درب، دود...)</div>
+          <div class="set-acc-sub" id="sub-aux">غیرفعال (قابل اتصال روی پایه‌های آزاد)</div>
+        </div>
+        <span class="set-acc-chev">▼</span>
+      </div>
+      <div class="set-acc-body">
+        <div class="sub-grp-title">پایش دمای اتاق مجاور / داخل تابلو <span id="auxLiveTempBadge" class="badge badge-idle mr-4">غیرفعال</span></div>
+        <div class="grid-2">
+          <div class="field">
+            <label>منبع سنسور دما</label>
+            <select id="auxTempSource">
+              <option value="0">غیرفعال</option>
+              <option value="1">سنسور SHT31 روی باس اصلی (پایه ۲۱/۲۲)</option>
+              <option value="2">پراب اختصاصی DS18B20 (پایه ۱۵)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>اصلاح دمای اتاق مجاور (°C)</label>
+            <input type="number" step="0.1" id="auxTOff">
+          </div>
+          <div class="field">
+            <label>حداقل دمای مجاز (°C)</label>
+            <input type="number" step="0.5" id="auxTMin">
+          </div>
+          <div class="field">
+            <label>حداکثر دمای مجاز (°C)</label>
+            <input type="number" step="0.5" id="auxTMax">
+          </div>
+        </div>
+        <div class="switch-row"><span>ارسال پیامک هشدار دمای اتاق مجاور</span><input type="checkbox" id="chkAuxTSms" class="chk"></div>
+        <div class="switch-row"><span>تماس صوتی هنگام هشدار دمای اتاق مجاور</span><input type="checkbox" id="chkAuxTCall" class="chk"></div>
+        <div class="switch-row"><span>آژیر بازر هنگام هشدار دمای اتاق مجاور</span><input type="checkbox" id="chkAuxTBuz" class="chk"></div>
+        <div class="divider"></div>
+        <div class="sub-grp-title">ورودی‌های دیجیتال اتاق مجاور (حرکتی، درب، حریق و...)</div>
+        <div class="field">
+          <label>حداقل فاصله زمانی بین هشدارهای پیاپی حسگرهای حرکتی/دیجیتال (دقیقه)</label>
+          <input type="number" min="1" max="120" id="auxCooldownMin">
+        </div>
+        <div id="auxInputsWrap" class="stack-list mt-8"></div>
+        <div class="info-note mt-8">
+          راهنمای سیم‌کشی: پراب دمای پایه <strong>۱۵</strong> نیازمند مقاومت پول‌آپ <strong>4.7k</strong> به <strong>3.3V</strong> است. ورودی‌های <strong>۳۶ (VP)</strong> و <strong>۳۹ (VN)</strong> برای سنسور حرکتی (مثل PIR) مستقیم وصل می‌شوند ولی برای کلید/مگنت درب به مقاومت پول‌آپ یا پول‌داون (4.7k–10k) نیاز دارند. پیش از فعال‌کردن هشدار، وضعیت زنده پین را در کارت بالا چک کنید.
+        </div>
+        <button class="btn primary full mt-8" onclick="saveAuxSettings()">ذخیره تنظیمات اتاق مجاور و حسگرهای جانبی</button>
+      </div>
+    </div>
+
+    <!-- ۶. سخت‌افزار -->
+    <div class="set-acc" id="acc-hw">
+      <div class="set-acc-head" onclick="toggleSetAcc('acc-hw')">
+        <div>
+          <div class="set-acc-title">سخت‌افزار و کالیبراسیون سنسورها</div>
+          <div class="set-acc-sub" id="sub-hw">تنظیمات دائمی مستقل از برنامه‌ها</div>
+        </div>
+        <span class="set-acc-chev">▼</span>
+      </div>
+      <div class="set-acc-body">
+        <p class="muted">این تنظیمات با تغییر برنامه‌های کشت جابجا نمی‌شوند.</p>
+        <div class="grid-2">
+          <div class="field">
+            <label>سقف بحرانی دمای بستر (درجه)</label>
+            <input type="number" step="0.5" id="setCompostMax">
+          </div>
+          <div class="field">
+            <label>مدت حالت بازدید سالن (دقیقه)</label>
+            <input type="number" min="1" max="240" id="setVisitMin">
+          </div>
+          <div class="field">
+            <label>حداقل دمای اضطراری سالن (درجه)</label>
+            <input type="number" step="0.5" id="setAlarmTMin">
+          </div>
+          <div class="field">
+            <label>حداکثر دمای اضطراری سالن (درجه)</label>
+            <input type="number" step="0.5" id="setAlarmTMax">
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label>اصلاح دمای سالن (درجه)</label><input type="number" step="0.1" id="offHallT"></div>
+          <div class="field"><label>اصلاح رطوبت سالن (درصد)</label><input type="number" step="0.5" id="offHallH"></div>
+          <div class="field"><label>اصلاح دمای اتاقک (درجه)</label><input type="number" step="0.1" id="offChambT"></div>
+          <div class="field"><label>اصلاح رطوبت اتاقک (درصد)</label><input type="number" step="0.5" id="offChambH"></div>
+          <div class="field"><label>اصلاح سنسور بستر ۱</label><input type="number" step="0.1" id="offB1"></div>
+          <div class="field"><label>اصلاح سنسور بستر ۲</label><input type="number" step="0.1" id="offB2"></div>
+          <div class="field"><label>اصلاح سنسور بستر ۳</label><input type="number" step="0.1" id="offB3"></div>
+        </div>
+        <div class="grid-2 mt-8">
+          <div class="field"><label>حداقل زمان روشن رله‌ها (ثانیه)</label><input type="number" id="setRelMinOn"></div>
+          <div class="field"><label>حداقل زمان خاموش رله‌ها (ثانیه)</label><input type="number" id="setRelMinOff"></div>
+        </div>
+        <button class="btn primary full mt-8" onclick="saveHardwareSettings()">ذخیره تنظیمات دائمی سخت‌افزار</button>
+      </div>
+    </div>
+
+    <!-- ۷. چکاپ قطعات -->
+    <div class="set-acc" id="acc-health">
+      <div class="set-acc-head" onclick="toggleSetAcc('acc-health')">
+        <div>
+          <div class="set-acc-title">چکاپ قطعات و ابزارهای سیستم</div>
+          <div class="set-acc-sub" id="sub-health">سلامت سخت‌افزار، حافظه و ریست</div>
+        </div>
+        <span class="set-acc-chev">▼</span>
+      </div>
+      <div class="set-acc-body">
+        <div id="sysHealthGrid" class="health-grid"></div>
+        <div class="row-gap mt-8">
+          <button class="btn outline" onclick="triggerRescan()">اسکن مجدد سنسورها و قطعات</button>
+          <button class="btn danger" onclick="confirmSoftReset()">راه‌اندازی مجدد دستگاه</button>
+          <button class="btn danger-outline" onclick="confirmFactoryReset()">ریست فکتوری (پاک‌سازی کامل)</button>
+        </div>
+        <div class="divider"></div>
+        <div class="sub-grp-title">پشتیبان‌گیری و بازیابی تنظیمات داخلی (ایپرام / NVS)</div>
+        <div class="row-gap mt-8">
+          <button class="btn outline sm" onclick="backupDownloadPhone()">دانلود فایل بکاپ روی گوشی</button>
+          <button class="btn outline sm" onclick="backupSaveToSd()">ذخیره بکاپ روی کارت SD</button>
+          <button class="btn primary sm" onclick="restoreBackupFromSd()">بازیابی از کارت SD</button>
+          <label class="btn ghost sm" style="cursor:pointer;">
+            بازیابی از فایل گوشی
+            <input type="file" id="backupFileInp" accept=".json,application/json" style="display:none" onchange="restoreBackupFromFile(this)">
+          </label>
+        </div>
+        <div class="info-note mt-8">نکته: «راه‌اندازی مجدد دستگاه» فقط برد را ریست نرم‌افزاری می‌کند و هیچ تنظیم یا فایلی پاک نمی‌شود؛ اما «ریست فکتوری» تنظیمات ایپرام (NVS) و در صورت انتخاب، کل اطلاعات کارت SD را به حالت کارخانه برمی‌گرداند.</div>
+      </div>
+    </div>
+
+  </section>
+
+</main>
+
+<!-- نوار پیمایش ثابت پایین صفحه -->
+<nav class="bottom-nav">
+  <button class="nav-btn active" onclick="switchTab(0, this)">
+    <svg viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+    <span>داشبورد</span>
+  </button>
+  <button class="nav-btn" onclick="switchTab(1, this)">
+    <svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>
+    <span>برنامه‌ها</span>
+  </button>
+  <button class="nav-btn" onclick="switchTab(2, this)">
+    <svg viewBox="0 0 24 24"><path d="M3 3v18h18v-2H5V3H3zm16 14h-2v-7h2v7zm-4 0h-2V7h2v10zm-4 0H9v-4h2v4z"/></svg>
+    <span>گزارش و مالی</span>
+  </button>
+  <button class="nav-btn" onclick="switchTab(3, this)">
+    <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 10H7v-2h10v2zm0-4H7V7h10v2zm-4 8H7v-2h6v2z"/></svg>
+    <span>یادداشت‌ها</span>
+  </button>
+  <button class="nav-btn" onclick="switchTab(4, this)">
+    <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.1 7.1 0 0 0-1.63-.94l-.36-2.54A.49.49 0 0 0 14 2h-4a.49.49 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.61.22L2.6 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94L2.72 14.52a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.31.61.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.26.42.49.42h4c.24 0 .44-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.09.48 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>
+    <span>تنظیمات</span>
+  </button>
+</nav>
+
+<script src="mqtt_bridge.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

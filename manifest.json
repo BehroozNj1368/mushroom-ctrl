@@ -1,0 +1,17 @@
+{
+  "name": "سامانه هوشمند پرورش قارچ",
+  "short_name": "کنترلر قارچ",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f4f7f5",
+  "theme_color": "#0f766e",
+  "dir": "rtl",
+  "lang": "fa",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
