@@ -56,6 +56,13 @@ let mqttDevLoadedOnce = false;
 let mqttWifiBank = [];
 const mqttPendingAcks = new Map();
 
+const DEFAULT_PWA_BASE_URL = 'https://behrooznj1368.github.io/mushroom-ctrl/';
+let _mqttCloseReason = '';
+
+function normalizeTopicPrefixJs(raw) {
+  return String(raw || '').trim().replace(/^\/+|\/+$/g, '').replace(/[^A-Za-z0-9_/-]/g, '');
+}
+
 function isFileOrRemoteHost() {
   const proto = (window.location && window.location.protocol) || '';
   if (proto === 'file:' || proto === 'content:') return true;
@@ -117,6 +124,11 @@ function encodePairingToken(prof) {
   };
   if (prof.username) clean.username = String(prof.username).trim();
   if (prof.password) clean.password = String(prof.password);
+  const pfx = normalizeTopicPrefixJs(prof.topicPrefix);
+  if (pfx) clean.topicPrefix = pfx;
+  if (prof.webClientId) clean.webClientId = String(prof.webClientId).trim();
+  const baseUrl = String(prof.pwaBaseUrl || '').trim();
+  if (baseUrl && baseUrl !== DEFAULT_PWA_BASE_URL) clean.pwaBaseUrl = baseUrl;
   const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(clean))));
   return '#mh=' + b64;
 }
@@ -138,7 +150,10 @@ function decodePairingToken(rawText) {
     username: (p.username || '').trim(),
     password: p.password || '',
     deviceId: String(p.deviceId).trim(),
-    aesKeyHex: String(p.aesKeyHex).trim().toLowerCase()
+    aesKeyHex: String(p.aesKeyHex).trim().toLowerCase(),
+    topicPrefix: normalizeTopicPrefixJs(p.topicPrefix || ''),
+    webClientId: (p.webClientId || '').trim(),
+    pwaBaseUrl: (p.pwaBaseUrl || DEFAULT_PWA_BASE_URL).trim()
   };
 }
 
@@ -204,8 +219,11 @@ function renderAppConnPrefBar() {
     const prefFa = appConnPref === 'direct' ? 'فقط مستقیم' : (appConnPref === 'mqtt' ? 'فقط اینترنتی' : 'خودکار (اول مستقیم، بعد اینترنت)');
     let stTxt = 'ارتباط با ماژول برقرار نیست';
     if (connMode === 'mqtt') {
-      if (mqttClient && mqttClient.connected) stTxt = 'اینترنت شما وصل است، اما ماژول سالن آنلاین نیست';
-      else if (loadMqttProfile()) stTxt = 'در حال برقراری ارتباط اینترنتی (ماژول در دسترس نیست)';
+      if (_mqttCloseReason === 'connack_2') stTxt = 'Client ID وب در پنل بروکر ثبت نشده یا نامعتبر است';
+      else if (_mqttCloseReason === 'connack_4') stTxt = 'نام کاربری یا رمز کارگزار MQTT اشتباه است';
+      else if (_mqttCloseReason === 'connack_5') stTxt = 'دسترسی رد شد (ممکن است سقف کلاینت پر یا تاپیک/Client ID غیرمجاز باشد)';
+      else if (mqttClient && mqttClient.connected) stTxt = 'اینترنت شما وصل است، اما ماژول سالن آنلاین نیست';
+      else if (loadMqttProfile()) stTxt = 'در حال برقراری ارتباط اینترنتی با کارگزار MQTT';
     }
     netBox.textContent = `مسیر اپ: ${prefFa} | وضعیت: ${stTxt}`;
   }
@@ -641,6 +659,10 @@ function translateMqttState(m) {
       hasPassword: !!prof.password,
       deviceId: prof.deviceId || '',
       aesKeyHex: prof.aesKeyHex || '',
+      topicPrefix: prof.topicPrefix || '',
+      webClientId: prof.webClientId || '',
+      pwaBaseUrl: prof.pwaBaseUrl || DEFAULT_PWA_BASE_URL,
+      exactClientId: prof.exactClientId !== false,
       statusText: (mqttClient && mqttClient.connected) ? 'متصل از طریق اینترنت رمزگذاری‌شده' : 'در حال اتصال به سرور اینترنتی...'
     }
   };
@@ -684,6 +706,7 @@ function startMqttTransport(prof) {
   connMode = 'mqtt';
   isConnectedNow = false;
   mqttWaitTimedOut = false;
+  _mqttCloseReason = '';
   mqttLastStateAt = 0;
   updateConnModeBadge();
 
@@ -699,6 +722,7 @@ function startMqttTransport(prof) {
 
   mqttClient.onOpen = () => {
     mqttWaitTimedOut = false;
+    _mqttCloseReason = '';
     updateConnModeBadge();
     sendMqttControlMsg('ping');
     sendMqttControlMsg('req_full');
@@ -711,19 +735,32 @@ function startMqttTransport(prof) {
     }, 5500);
   };
 
-  mqttClient.onClose = () => {
+  mqttClient.onClose = (reason = '') => {
     isConnectedNow = false;
     mqttWaitTimedOut = true;
+    _mqttCloseReason = String(reason || '');
     updateConnModeBadge();
     if (connMode !== 'mqtt') return;
-    enterDisconnectedUi('ارتباط اینترنتی با سرور / ماژول برقرار نیست.');
+    let msg = 'ارتباط اینترنتی با سرور / ماژول برقرار نیست.';
+    let retryMs = 4500;
+    if (_mqttCloseReason === 'connack_2') {
+      msg = 'Client ID وب در پنل بروکر ثبت نشده یا نامعتبر است.';
+      retryMs = 9000;
+    } else if (_mqttCloseReason === 'connack_4') {
+      msg = 'نام کاربری یا رمز کارگزار MQTT اشتباه است.';
+      retryMs = 12000;
+    } else if (_mqttCloseReason === 'connack_5') {
+      msg = 'دسترسی رد شد: ممکن است ظرفیت ۲ کلاینت رایگان پر باشد (تب دیگر را ببندید) یا Client ID مجاز نباشد.';
+      retryMs = 9000;
+    }
+    enterDisconnectedUi(msg);
     if (mqttReconnectTimer) clearTimeout(mqttReconnectTimer);
     mqttReconnectTimer = setTimeout(() => {
       const latestProf = loadMqttProfile();
       if (connMode === 'mqtt' && latestProf && mqttClient) {
         mqttClient.connect(latestProf);
       }
-    }, 4500);
+    }, retryMs);
   };
 
   mqttClient.onMessage = (topic, obj, isRetained) => {
@@ -803,6 +840,12 @@ function startMqttTransport(prof) {
         if (obj.wifiNetMode !== undefined) latestStatus.wifiNetMode = Number(obj.wifiNetMode);
         if (obj.mac) latestStatus.macAddress = obj.mac;
         if (obj.sim) latestStatus.sim = Object.assign({}, latestStatus.sim || {}, obj.sim);
+        if (latestStatus.mqtt) {
+          if (obj.topicPrefix !== undefined) latestStatus.mqtt.topicPrefix = obj.topicPrefix;
+          if (obj.webClientId !== undefined) latestStatus.mqtt.webClientId = obj.webClientId;
+          if (obj.pwaBaseUrl !== undefined) latestStatus.mqtt.pwaBaseUrl = obj.pwaBaseUrl || DEFAULT_PWA_BASE_URL;
+          if (obj.exactClientId !== undefined) latestStatus.mqtt.exactClientId = !!obj.exactClientId;
+        }
         mqttWifiBank = Array.isArray(obj.wifiBank) ? obj.wifiBank : [];
         mqttDevLoadedOnce = true;
         syncSettingsInputs(latestStatus);
@@ -3143,7 +3186,11 @@ function syncSettingsInputs(st) {
   document.getElementById('setMqttPort').value = mq.brokerPort || 1883;
   document.getElementById('setMqttWsUrl').value = mq.wsUrl || 'wss://broker.emqx.io:8084/mqtt';
   document.getElementById('setMqttUser').value = mq.username || '';
+  document.getElementById('setMqttPrefix').value = mq.topicPrefix || '';
+  document.getElementById('setMqttWebCid').value = mq.webClientId || '';
   document.getElementById('setMqttDevId').value = mq.deviceId || '';
+  document.getElementById('chkMqttExactCid').checked = (mq.exactClientId !== false);
+  document.getElementById('setMqttPwaUrl').value = mq.pwaBaseUrl || DEFAULT_PWA_BASE_URL;
   document.getElementById('setMqttKeyHex').value = mq.aesKeyHex || '';
   const mqPassEl = document.getElementById('setMqttPass');
   if (mqPassEl) {
@@ -3625,16 +3672,52 @@ async function forgetSavedWifi(ssid) {
   } catch {}
 }
 
+function applyMqttPreset(kind) {
+  const userEl = document.getElementById('setMqttUser');
+  const pfxEl = document.getElementById('setMqttPrefix');
+  const devEl = document.getElementById('setMqttDevId');
+  const webCidEl = document.getElementById('setMqttWebCid');
+  if (kind === 'mqttcloud') {
+    document.getElementById('setMqttHost').value = 'mqtt.mqttcloud.ir';
+    document.getElementById('setMqttPort').value = 1883;
+    document.getElementById('setMqttWsUrl').value = 'wss://mqtt.mqttcloud.ir/mqtt';
+    document.getElementById('chkMqttExactCid').checked = true;
+    const u = userEl ? userEl.value.trim() : '';
+    if (pfxEl && !pfxEl.value.trim()) {
+      pfxEl.value = u || 'mushroom_bnj1';
+    }
+    if (userEl && !u) userEl.value = 'mushroom_bnj1';
+    if (devEl && (!devEl.value.trim() || /^mh_[0-9a-f]{8}$/i.test(devEl.value.trim()))) {
+      devEl.value = 'mh_board1';
+    }
+    if (webCidEl && !webCidEl.value.trim()) {
+      webCidEl.value = 'mh_web1';
+    }
+    showToast('تنظیم آماده ایران (mqttcloud.ir) پر شد؛ رمز کارگزار را وارد کرده و ذخیره کنید.', 'ok');
+    return;
+  }
+  document.getElementById('setMqttHost').value = 'broker.emqx.io';
+  document.getElementById('setMqttPort').value = 1883;
+  document.getElementById('setMqttWsUrl').value = 'wss://broker.emqx.io:8084/mqtt';
+  if (pfxEl) pfxEl.value = '';
+  if (webCidEl) webCidEl.value = '';
+  showToast('تنظیم کارگزار عمومی (EMQX) اعمال شد؛ برای ثبت نهایی ذخیره کنید.', 'ok');
+}
+
 function readMqttFormValues() {
   const host = document.getElementById('setMqttHost').value.trim() || 'broker.emqx.io';
   const port = Math.max(1, Math.min(65535, parseInt(enDigits(document.getElementById('setMqttPort').value || '1883'), 10) || 1883));
   const wsUrl = document.getElementById('setMqttWsUrl').value.trim() || 'wss://broker.emqx.io:8084/mqtt';
   const username = document.getElementById('setMqttUser').value.trim();
   const password = document.getElementById('setMqttPass').value;
+  const topicPrefix = normalizeTopicPrefixJs(document.getElementById('setMqttPrefix').value);
+  const webClientId = document.getElementById('setMqttWebCid').value.trim();
   const deviceId = document.getElementById('setMqttDevId').value.trim();
+  const exactClientId = !!document.getElementById('chkMqttExactCid').checked;
+  const pwaBaseUrl = document.getElementById('setMqttPwaUrl').value.trim() || DEFAULT_PWA_BASE_URL;
   const aesKeyHex = document.getElementById('setMqttKeyHex').value.trim().toLowerCase();
   const enabled = !!document.getElementById('chkMqttEn').checked;
-  return { enabled, brokerHost: host, brokerPort: port, wsUrl, username, password, deviceId, aesKeyHex };
+  return { enabled, brokerHost: host, brokerPort: port, wsUrl, username, password, topicPrefix, webClientId, deviceId, exactClientId, pwaBaseUrl, aesKeyHex };
 }
 
 async function saveMqttSettings() {
@@ -3647,6 +3730,9 @@ async function saveMqttSettings() {
   if (!f.deviceId || !/^[A-Za-z0-9_-]{3,23}$/.test(f.deviceId)) {
     return showToast('شناسه دستگاه باید فقط شامل حروف انگلیسی، عدد یا _ و حداقل ۳ کاراکتر باشد.', 'err');
   }
+  if (f.webClientId && !/^[A-Za-z0-9_-]{2,26}$/.test(f.webClientId)) {
+    return showToast('Client ID وب/گوشی باید فقط شامل حروف انگلیسی، عدد، - یا _ باشد.', 'err');
+  }
   if (!/^[0-9a-f]{32}$/.test(f.aesKeyHex)) {
     return showToast('کلید رمزنگاری AES باید دقیقاً ۳۲ کاراکتر Hex (حروف a-f و اعداد 0-9) باشد.', 'err');
   }
@@ -3657,7 +3743,11 @@ async function saveMqttSettings() {
     wsUrl: f.wsUrl,
     username: f.username,
     deviceId: f.deviceId,
-    aesKeyHex: f.aesKeyHex
+    aesKeyHex: f.aesKeyHex,
+    topicPrefix: f.topicPrefix,
+    webClientId: f.webClientId,
+    exactClientId: f.exactClientId,
+    pwaBaseUrl: f.pwaBaseUrl
   };
   if (f.password.length > 0) {
     body.setPassword = true;
@@ -3674,7 +3764,10 @@ async function saveMqttSettings() {
         username: f.username,
         password: f.password.length > 0 ? f.password : (existing.password || ''),
         deviceId: f.deviceId,
-        aesKeyHex: f.aesKeyHex
+        aesKeyHex: f.aesKeyHex,
+        topicPrefix: f.topicPrefix,
+        webClientId: f.webClientId,
+        pwaBaseUrl: f.pwaBaseUrl
       });
       document.getElementById('setMqttPass').value = '';
     }
@@ -3695,39 +3788,58 @@ async function regenMqttKey() {
 
 function buildCurrentPairingPayload() {
   const f = readMqttFormValues();
-  if (!f.deviceId || !/^[0-9a-f]{32}$/.test(f.aesKeyHex)) {
-    showToast('ابتدا شناسه دستگاه و کلید ۳۲ کاراکتری معتبر را تنظیم و ذخیره کنید.', 'err');
+  const saved = loadMqttProfile() || {};
+  const devId = f.deviceId || saved.deviceId || '';
+  const keyHex = (/^[0-9a-f]{32}$/.test(f.aesKeyHex) ? f.aesKeyHex : '') || (saved.aesKeyHex || '');
+  if (!devId || !/^[0-9a-f]{32}$/.test(keyHex)) {
+    showToast('ابتدا شناسه دستگاه و کلید ۳۲ کاراکتری معتبر را تنظیم و ذخیره کنید (یا کد #mh= را وارد نمایید).', 'err');
     return null;
   }
-  const existing = loadMqttProfile() || {};
   const prof = {
-    wsUrl: f.wsUrl,
-    brokerHost: f.brokerHost,
-    brokerPort: f.brokerPort,
-    username: f.username,
-    password: f.password || existing.password || '',
-    deviceId: f.deviceId,
-    aesKeyHex: f.aesKeyHex
+    wsUrl: f.wsUrl || saved.wsUrl || 'wss://broker.emqx.io:8084/mqtt',
+    brokerHost: f.brokerHost || saved.brokerHost || 'broker.emqx.io',
+    brokerPort: f.brokerPort || saved.brokerPort || 1883,
+    username: f.username || saved.username || '',
+    password: f.password || saved.password || '',
+    deviceId: devId,
+    aesKeyHex: keyHex,
+    topicPrefix: f.topicPrefix || saved.topicPrefix || '',
+    webClientId: f.webClientId || saved.webClientId || '',
+    pwaBaseUrl: f.pwaBaseUrl || saved.pwaBaseUrl || DEFAULT_PWA_BASE_URL
   };
   saveMqttProfileLocal(prof);
   const tok = encodePairingToken(prof);
-  const fullText = isFileOrRemoteHost()
-    ? (window.location.href.split('#')[0] + tok)
-    : tok;
+  let baseLink = (prof.pwaBaseUrl || DEFAULT_PWA_BASE_URL).trim();
+  if (isFileOrRemoteHost() && window.location && /^https?:/i.test(window.location.protocol)) {
+    baseLink = window.location.href.split('#')[0];
+  }
+  const fullText = baseLink + tok;
   return { prof, tok, fullText };
+}
+
+async function copyTextSafe(txt, okMsg) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(txt);
+      showToast(okMsg, 'ok');
+      return true;
+    }
+  } catch {}
+  return false;
 }
 
 async function copyPwaPairingLink() {
   const info = buildCurrentPairingPayload();
   if (!info) return;
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(info.fullText);
-      showToast('کد اتصال رمزگذاری‌شده کپی شد و در حافظه این مرورگر نیز ذخیره گردید.', 'ok');
-      return;
-    }
-  } catch {}
-  showQrPairingModal();
+  const ok = await copyTextSafe(info.fullText, 'لینک کامل اتصال کپی شد (مناسب ارسال به گوشی و مرورگر).');
+  if (!ok) showQrPairingModal();
+}
+
+async function copyRawPairingToken() {
+  const info = buildCurrentPairingPayload();
+  if (!info) return;
+  const ok = await copyTextSafe(info.tok, 'فقط کد اتصال (#mh=...) کپی شد.');
+  if (!ok) showToast('لطفاً کد را از کادر متنی انتخاب و کپی کنید.', 'err');
 }
 
 function showQrPairingModal() {
@@ -3736,17 +3848,20 @@ function showQrPairingModal() {
   const qrSvg = (window.MqttCryptoBridge && window.MqttCryptoBridge.makeQrSvg)
     ? window.MqttCryptoBridge.makeQrSvg(info.fullText, 210)
     : '';
+  const isMqttCloud = /mqttcloud\.ir/i.test(info.prof.brokerHost || info.prof.wsUrl || '');
   openModal(`
     <h3>کد اتصال سریع (QR Code و اشتراک‌گذاری)</h3>
-    <p class="muted">برای اتصال گوشی جدید در حالت اینترنت (PWA)، این کد QR را اسکن کنید یا کد زیر را برای گوشی ارسال نمایید:</p>
+    <p class="muted">با اسکن این کد QR یا باز کردن لینک زیر در کروم گوشی، صفحه اینترنتی خودکار متصل و آماده نصب می‌شود:</p>
+    ${isMqttCloud ? '<div class="info-note mb-8">توجه در پلن رایگان mqttcloud.ir: ظرفیت هم‌زمان ۲ کلاینت است (۱ برد + ۱ اپ). هنگام تست با گوشی، صفحه کامپیوتر را ببندید.</div>' : ''}
     ${qrSvg ? `<div class="qr-wrap">${qrSvg}</div>` : ''}
     <div class="field">
-      <label>کد اتصال رمزگذاری‌شده</label>
+      <label>لینک آماده سایت + کد اتصال</label>
       <textarea rows="3" dir="ltr" readonly onclick="this.select()">${escHtml(info.fullText)}</textarea>
     </div>
     <div class="btn-row">
-      <button class="btn primary" onclick="copyPwaPairingLink()">کپی کد</button>
-      <button class="btn outline" onclick="sharePwaPairingLink()">اشتراک‌گذاری مستقیم</button>
+      <button class="btn primary" onclick="copyPwaPairingLink()">کپی لینک کامل سایت</button>
+      <button class="btn outline" onclick="copyRawPairingToken()">کپی فقط کد (#mh=...)</button>
+      <button class="btn ghost" onclick="sharePwaPairingLink()">ارسال مستقیم</button>
       <button class="btn ghost" onclick="closeModal()">بستن</button>
     </div>
   `);
@@ -4323,6 +4438,16 @@ function openMqttPairingModal() {
         <input type="password" id="pairPass" dir="ltr" value="${escHtml(prof.password || '')}">
       </div>
     </div>
+    <div class="grid-2">
+      <div class="field">
+        <label>پیشوند تاپیک (Topic Prefix)</label>
+        <input type="text" id="pairPrefix" dir="ltr" value="${escHtml(prof.topicPrefix || '')}" placeholder="خالی = mh">
+      </div>
+      <div class="field">
+        <label>Client ID وب/گوشی (اختیاری)</label>
+        <input type="text" id="pairWebCid" dir="ltr" value="${escHtml(prof.webClientId || '')}" placeholder="خالی = تصادفی">
+      </div>
+    </div>
     <div class="btn-row mt-8">
       <button class="btn primary" onclick="connectMqttFromPairingModal()">اتصال از طریق اینترنت (MQTT)</button>
       ${canTryDirect ? '<button class="btn outline" onclick="switchToDirectMode()">اتصال مستقیم محلی</button>' : ''}
@@ -4341,6 +4466,8 @@ function importPairingTokenInput() {
     document.getElementById('pairKeyHex').value = prof.aesKeyHex;
     document.getElementById('pairUser').value = prof.username || '';
     document.getElementById('pairPass').value = prof.password || '';
+    document.getElementById('pairPrefix').value = prof.topicPrefix || '';
+    document.getElementById('pairWebCid').value = prof.webClientId || '';
     showToast('مشخصات اتصال استخراج شد؛ روی دکمه اتصال کلیک کنید.', 'ok');
   } catch {
     showToast('کد اتصال نامعتبر است.', 'err');
@@ -4353,13 +4480,30 @@ function connectMqttFromPairingModal() {
   const aesKeyHex = document.getElementById('pairKeyHex').value.trim().toLowerCase();
   const username = document.getElementById('pairUser').value.trim();
   const password = document.getElementById('pairPass').value;
+  const topicPrefix = normalizeTopicPrefixJs(document.getElementById('pairPrefix').value);
+  const webClientId = document.getElementById('pairWebCid').value.trim();
   if (!deviceId || !/^[A-Za-z0-9_-]{3,23}$/.test(deviceId)) {
     return showToast('شناسه دستگاه معتبر نیست.', 'err');
+  }
+  if (webClientId && !/^[A-Za-z0-9_-]{2,26}$/.test(webClientId)) {
+    return showToast('Client ID وب معتبر نیست.', 'err');
   }
   if (!/^[0-9a-f]{32}$/.test(aesKeyHex)) {
     return showToast('کلید AES باید دقیقاً ۳۲ کاراکتر Hex باشد.', 'err');
   }
-  const prof = { wsUrl, deviceId, aesKeyHex, username, password };
+  const existing = loadMqttProfile() || {};
+  const prof = {
+    wsUrl,
+    brokerHost: (/mqttcloud\.ir/i.test(wsUrl) ? 'mqtt.mqttcloud.ir' : (existing.brokerHost || 'broker.emqx.io')),
+    brokerPort: existing.brokerPort || 1883,
+    deviceId,
+    aesKeyHex,
+    username,
+    password,
+    topicPrefix,
+    webClientId,
+    pwaBaseUrl: existing.pwaBaseUrl || DEFAULT_PWA_BASE_URL
+  };
   saveMqttProfileLocal(prof);
   closeModal();
   if (appConnPref === 'direct') {

@@ -369,6 +369,7 @@
         </div>
         <div class="btn-row">
           <button type="button" class="btn outline sm" onclick="reconnectNow()">تلاش مجدد برای اتصال</button>
+          <button type="button" class="btn primary sm" onclick="openMqttPairingModal()">ورود کد اتصال (#mh=...)</button>
           <button type="button" class="btn ghost sm" onclick="showQrPairingModal()">کد اتصال / QR</button>
         </div>
 
@@ -491,10 +492,14 @@
 
               <details class="adv-details mt-8">
                 <summary>تنظیمات فنی سرور بروکر، کلید رمزنگاری و ورود دستی کد</summary>
+                <div class="btn-row mb-8 mt-8">
+                  <button type="button" class="btn outline sm" onclick="applyMqttPreset('mqttcloud')">تنظیم آماده ایران (mqttcloud.ir)</button>
+                  <button type="button" class="btn ghost sm" onclick="applyMqttPreset('emqx')">تنظیم عمومی (EMQX)</button>
+                </div>
                 <div class="grid-2">
                   <div class="field">
                     <label>سرور کارگزار (Broker Host)</label>
-                    <input type="text" id="setMqttHost" dir="ltr" placeholder="broker.emqx.io">
+                    <input type="text" id="setMqttHost" dir="ltr" placeholder="mqtt.mqttcloud.ir">
                   </div>
                   <div class="field">
                     <label>پورت TCP دستگاه</label>
@@ -503,12 +508,12 @@
                 </div>
                 <div class="field">
                   <label>نشانی وب‌سوکت اپلیکیشن آنلاین (WSS/WS)</label>
-                  <input type="text" id="setMqttWsUrl" dir="ltr" placeholder="wss://broker.emqx.io:8084/mqtt">
+                  <input type="text" id="setMqttWsUrl" dir="ltr" placeholder="wss://mqtt.mqttcloud.ir/mqtt">
                 </div>
                 <div class="grid-2">
                   <div class="field">
                     <label>نام کاربری کارگزار (اختیاری)</label>
-                    <input type="text" id="setMqttUser" dir="ltr" placeholder="در کارگزار عمومی خالی بماند">
+                    <input type="text" id="setMqttUser" dir="ltr" placeholder="مثلاً mushroom_bnj1">
                   </div>
                   <div class="field">
                     <label>رمز کارگزار (اختیاری)</label>
@@ -520,8 +525,18 @@
                 </div>
                 <div class="grid-2">
                   <div class="field">
-                    <label>شناسه اختصاصی دستگاه (Device ID)</label>
-                    <input type="text" id="setMqttDevId" dir="ltr" placeholder="mh_xxxxxx">
+                    <label>پیشوند تاپیک (در mqttcloud.ir همان نام کاربری)</label>
+                    <input type="text" id="setMqttPrefix" dir="ltr" placeholder="خالی = mh (مثلاً mushroom_bnj1)">
+                  </div>
+                  <div class="field">
+                    <label>Client ID وب/گوشی (در mqttcloud.ir مثلاً mh_web1)</label>
+                    <input type="text" id="setMqttWebCid" dir="ltr" placeholder="خالی = تصادفی (برای mqttcloud.ir: mh_web1)">
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label>شناسه دستگاه / Client ID برد</label>
+                    <input type="text" id="setMqttDevId" dir="ltr" placeholder="mh_board1">
                   </div>
                   <div class="field">
                     <label>کلید رمزنگاری AES-128 (۳۲ کاراکتر Hex)</label>
@@ -531,9 +546,17 @@
                     </div>
                   </div>
                 </div>
+                <div class="switch-row mt-8">
+                  <span>تطبیق دقیق Client ID برد بدون پسوند تصادفی (لازم برای mqttcloud.ir)</span>
+                  <input type="checkbox" id="chkMqttExactCid" class="chk">
+                </div>
+                <div class="field mt-8">
+                  <label>نشانی سایت / هاست آنلاین برای لینک QR Code</label>
+                  <input type="text" id="setMqttPwaUrl" dir="ltr" placeholder="https://behrooznj1368.github.io/mushroom-ctrl/">
+                </div>
                 <div class="btn-row">
                   <button class="btn outline sm" onclick="regenMqttKey()">تولید کلید امن جدید</button>
-                  <button class="btn ghost sm" onclick="openMqttPairingModal()">تنظیم دستی در گوشی</button>
+                  <button class="btn ghost sm" onclick="openMqttPairingModal()">ورود دستی کد اتصال</button>
                 </div>
               </details>
             </div>

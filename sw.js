@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushroom-ctrl-v18';
+const CACHE_NAME = 'mushroom-ctrl-v19';
 const SHELL_ASSETS = ['./', 'style.css', 'mqtt_bridge.js', 'app.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', event => {
@@ -37,7 +37,7 @@ self.addEventListener('fetch', event => {
         const cached = await caches.match(event.request);
         if (cached) return cached;
         if (event.request.mode === 'navigate') {
-          const root = await caches.match('/');
+          const root = await caches.match('./') || await caches.match('/');
           if (root) return root;
         }
         return new Response('آفلاین', { status: 503 });

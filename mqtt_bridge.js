@@ -340,6 +340,12 @@
       this.onMessage = null;
     }
 
+    _baseTopic() {
+      const raw = (this.cfg && this.cfg.topicPrefix) ? String(this.cfg.topicPrefix).trim() : '';
+      const pfx = raw.replace(/^\/+|\/+$/g, '') || 'mh';
+      return `${pfx}/${this.cfg.deviceId}`;
+    }
+
     connect(cfg) {
       this.close();
       this.cfg = Object.assign({}, cfg);
@@ -355,7 +361,8 @@
       }
       this.ws.binaryType = 'arraybuffer';
       this.ws.onopen = () => {
-        const cid = 'pwa_' + Math.random().toString(16).slice(2, 10);
+        const wcid = (cfg.webClientId || '').trim();
+        const cid = wcid || ('pwa_' + Math.random().toString(16).slice(2, 10));
         this.ws.send(buildConnectPkt(cid, cfg.username || '', cfg.password || '', 40));
       };
       this.ws.onmessage = (ev) => {
@@ -398,14 +405,16 @@
       if (t === 0x20 && body.length >= 2) {
         if (body[1] === 0) {
           this.connected = true;
-          this.ws.send(buildSubscribePkt(this.pktId++, `mh/${this.cfg.deviceId}/#`));
+          this.ws.send(buildSubscribePkt(this.pktId++, `${this._baseTopic()}/#`));
           if (this.pingTimer) clearInterval(this.pingTimer);
           this.pingTimer = setInterval(() => {
             if (this.ws && this.ws.readyState === 1) this.ws.send(new Uint8Array([0xc0, 0x00]));
           }, 25000);
           if (this.onOpen) this.onOpen();
         } else {
+          const rc = body[1];
           this.close();
+          if (this.onClose) this.onClose('connack_' + rc);
         }
       } else if (t === 0x30 && body.length >= 2) {
         const tLen = (body[0] << 8) | body[1];
@@ -427,7 +436,7 @@
     publish(subTopic, obj) {
       if (!this.connected || !this.ws || this.ws.readyState !== 1 || !this.cfg) return false;
       const b64 = encryptJson(this.cfg.aesKeyHex, obj);
-      this.ws.send(buildPublishPkt(`mh/${this.cfg.deviceId}/${subTopic}`, b64));
+      this.ws.send(buildPublishPkt(`${this._baseTopic()}/${subTopic}`, b64));
       return true;
     }
 
