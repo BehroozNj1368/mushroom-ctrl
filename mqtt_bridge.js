@@ -349,10 +349,7 @@
     connect(cfg) {
       this.close();
       this.cfg = Object.assign({}, cfg);
-      const url = (cfg.wsUrl || '').trim() ||
-        ((global.location && global.location.protocol === 'https:')
-          ? 'wss://broker.emqx.io:8084/mqtt'
-          : 'ws://broker.emqx.io:8083/mqtt');
+      const url = (cfg.wsUrl || '').trim() || 'wss://mqtt.mqttcloud.ir/mqtt';
       try {
         this.ws = new WebSocket(url, 'mqtt');
       } catch (e) {

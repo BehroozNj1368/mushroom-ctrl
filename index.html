@@ -361,112 +361,92 @@
       <div class="set-acc-body">
         <div id="wifiDeviceNetInfo" class="info-note">وضعیت اتصال: در حال بررسی...</div>
 
-        <div class="sub-grp-title mt-8">نوع اتصال این برنامه به ماژول</div>
-        <div class="tri-switch" id="appConnPrefBar">
-          <button type="button" class="tri-btn active-auto" id="prefBtnAuto" onclick="setAppConnPref('auto')">خودکار (پیشنهادی)</button>
-          <button type="button" class="tri-btn" id="prefBtnDirect" onclick="setAppConnPref('direct')">فقط مستقیم</button>
-          <button type="button" class="tri-btn" id="prefBtnMqtt" onclick="setAppConnPref('mqtt')">فقط اینترنتی</button>
+        <!-- ۱. نوع اتصال (ساده و کشویی) -->
+        <div class="field mt-8">
+          <label>۱. نوع اتصال</label>
+          <div class="row-gap">
+            <select id="appConnPrefSelect" onchange="setAppConnPref(this.value)" style="flex:1">
+              <option value="auto">خودکار (کنار سالن مستقیم، از راه دور اینترنتی)</option>
+              <option value="direct">فقط مستقیم بدون اینترنت (۱۹۲.۱۶۸.۴.۱)</option>
+              <option value="mqtt">فقط اینترنتی از راه دور</option>
+            </select>
+            <button type="button" class="btn outline sm" onclick="reconnectNow()">تلاش مجدد</button>
+          </div>
         </div>
-        <div class="btn-row">
-          <button type="button" class="btn outline sm" onclick="reconnectNow()">تلاش مجدد برای اتصال</button>
-          <button type="button" class="btn primary sm" onclick="openMqttPairingModal()">ورود کد اتصال (#mh=...)</button>
-          <button type="button" class="btn ghost sm" onclick="showQrPairingModal()">کد اتصال / QR</button>
-        </div>
-
-        <div id="wifiRemoteOnlyNote" class="info-note hidden mt-8">برای جست‌وجو یا تغییر تنظیمات وای‌فای برد، ابتدا در کنار ماژول به‌صورت مستقیم متصل شوید.</div>
 
         <div class="sub-acc-list mt-8">
-          <!-- زیرمنوی ۱: جست‌وجوی وای‌فای اطراف و اتصال برد به مودم -->
-          <div class="sub-acc" id="subacc-modem">
+          <!-- ۲. جست‌وجوی وای‌فای اطراف (مودم سالن) -->
+          <div class="sub-acc open" id="subacc-modem">
             <div class="sub-acc-head" onclick="toggleWifiSubAcc('subacc-modem')">
               <div>
-                <div class="sub-acc-title">جست‌وجوی وای‌فای اطراف و اتصال به مودم</div>
-                <div class="sub-acc-sub" id="sub-wifi-modem">اسکن شبکه‌های 2.4GHz، تست رمز و بانک وای‌فای</div>
+                <div class="sub-acc-title">۲. جست‌وجوی وای‌فای اطراف (مودم سالن)</div>
+                <div class="sub-acc-sub" id="sub-wifi-modem">انتخاب وای‌فای، تست صحت رمز و جابه‌جایی خودکار اینترنت</div>
               </div>
               <span class="sub-acc-chev">▼</span>
             </div>
             <div class="sub-acc-body">
+              <div id="wifiRemoteOnlyNote" class="info-note hidden">برای جست‌وجو یا تغییر وای‌فای مودم، کنار دستگاه از طریق اتصال مستقیم (۱۹۲.۱۶۸.۴.۱) وارد شوید.</div>
               <div id="wifiDirectControls" class="wifi-direct-only">
-                <button class="btn outline full" id="btnScanWifi" onclick="scanWifiNetworks()">جست‌وجوی شبکه‌های وای‌فای اطراف (2.4GHz)</button>
+                <div class="btn-row">
+                  <button class="btn primary sm" id="btnScanWifi" onclick="scanWifiNetworks()" style="flex:1">جست‌وجوی وای‌فای‌های اطراف</button>
+                  <button type="button" class="btn ghost sm" onclick="toggleManualWifiBox()">ورود دستی نام شبکه</button>
+                </div>
                 <div id="wifiScanResults" class="wifi-list mt-8"></div>
-                <div class="grid-2 mt-8">
-                  <div class="field">
-                    <label>نام شبکه انتخاب‌شده یا دستی</label>
-                    <input type="text" id="setWifiSsid" placeholder="نام مودم یا هات‌اسپات">
-                  </div>
-                  <div class="field">
-                    <label>رمز شبکه وای‌فای</label>
-                    <div class="pass-wrap">
-                      <input type="password" id="setWifiPass" placeholder="رمز عبور وای‌فای">
-                      <button type="button" class="btn-eye" onclick="togglePassVis('setWifiPass', this)" aria-label="نمایش رمز"></button>
+                <div id="wifiSelectedBox" class="adv-details hidden mt-8">
+                  <div class="grid-2">
+                    <div class="field">
+                      <label>نام شبکه انتخاب‌شده</label>
+                      <input type="text" id="setWifiSsid" placeholder="نام وای‌فای یا هات‌اسپات">
+                    </div>
+                    <div class="field">
+                      <label>رمز وای‌فای</label>
+                      <div class="pass-wrap">
+                        <input type="password" id="setWifiPass" placeholder="رمز وای‌فای را وارد کنید">
+                        <button type="button" class="btn-eye" onclick="togglePassVis('setWifiPass', this)" aria-label="نمایش رمز"></button>
+                      </div>
                     </div>
                   </div>
+                  <div id="wifiTestStatus" class="info-note hidden mt-8"></div>
+                  <button class="btn primary full mt-8" id="btnTestWifi" onclick="testAndConnectWifi()">ذخیره و اتصال به این وای‌فای</button>
                 </div>
-                <div id="wifiTestStatus" class="info-note hidden mt-8"></div>
-                <button class="btn primary full mt-8" id="btnTestWifi" onclick="testAndConnectWifi()">تست صحت رمز، اتصال و ذخیره در بانک وای‌فای</button>
                 <div class="divider"></div>
               </div>
-              <div class="sub-grp-title">بانک وای‌فای‌های ذخیره‌شده (۵ شبکه برد + آرشیو SD)</div>
-              <div class="hint" id="wifiBankMeta">در هنگام قطعی، برد خودکار به در دسترس‌ترین شبکه این فهرست وصل می‌شود.</div>
+              <div class="sub-grp-title">شبکه‌های ذخیره‌شده (پشتیبان خودکار اینترنت)</div>
+              <div class="hint" id="wifiBankMeta">در صورت قطع اینترنت شبکه فعلی، دستگاه پس از چند ثانیه خودکار سراغ شبکه ذخیره‌شده بعدی می‌رود.</div>
               <div id="wifiBankList" class="wifi-list mt-8"></div>
             </div>
           </div>
 
-          <!-- زیرمنوی ۲: تنظیمات پیشرفته (IP، هات‌اسپات، رادیو برد، کلید و سرور اینترنت) -->
+          <!-- ۳. تنظیمات پیشرفته (هات‌اسپات و اشتراک لینک ورود) -->
           <div class="sub-acc" id="subacc-adv">
             <div class="sub-acc-head" onclick="toggleWifiSubAcc('subacc-adv')">
               <div>
-                <div class="sub-acc-title">تنظیمات پیشرفته (IP، هات‌اسپات، کلید امن و سرور اینترنت)</div>
-                <div class="sub-acc-sub" id="sub-wifi-adv">تنظیم آدرس ماژول، رادیوی برد، بروکر MQTT و QR Code</div>
+                <div class="sub-acc-title">۳. تنظیمات پیشرفته (هات‌اسپات و لینک ورود)</div>
+                <div class="sub-acc-sub" id="sub-wifi-adv">نام و رمز هات‌اسپات دستگاه، QR Code و کپی لینک ورود</div>
               </div>
               <span class="sub-acc-chev">▼</span>
             </div>
             <div class="sub-acc-body">
-              <div class="sub-grp-title">نشانی مستقیم ماژول در این برنامه (برای فایل یا مودم)</div>
-              <div class="field">
-                <label>آدرس شبکه مستقیم برد (پیش‌فرض: http://192.168.4.1)</label>
-                <div class="row-gap">
-                  <input type="text" id="setDirectUrl" dir="ltr" placeholder="http://192.168.4.1">
-                  <button type="button" class="btn outline sm" onclick="saveDirectUrlSetting()">ذخیره آدرس</button>
-                </div>
+              <div class="sub-grp-title">اشتراک‌گذاری لینک ورود و کنترل اینترنتی</div>
+              <div id="mqttConnSummary" class="info-note">وضعیت اتصال اینترنتی: غیرفعال</div>
+              <div class="switch-row mt-8">
+                <span>فعال‌سازی کنترل از راه دور با اینترنت</span>
+                <input type="checkbox" id="chkMqttEn" class="chk">
+              </div>
+              <div class="btn-row mt-8">
+                <button type="button" class="btn primary sm" onclick="saveMqttSettings()">ذخیره وضعیت اینترنت</button>
+                <button type="button" class="btn outline sm" onclick="showQrPairingModal()">نمایش QR Code و لینک</button>
+                <button type="button" class="btn ghost sm" onclick="copyPwaPairingLink()">کپی لینک ورود</button>
+                <button type="button" class="btn ghost sm" onclick="openMqttPairingModal()">ورود با لینک / کد</button>
               </div>
 
               <div class="wifi-direct-only">
-                <div class="divider"></div>
-                <div class="sub-grp-title">رادیو و حالت شبکه روی خود برد</div>
-                <div class="btn-row">
-                  <button class="btn primary sm" onclick="toggleWifiRadioNow(true)">روشن فوری وای‌فای</button>
-                  <button class="btn danger-outline sm" onclick="toggleWifiRadioNow(false)">خاموش فوری (حداقل برق)</button>
-                </div>
-                <div class="field mt-8">
-                  <label>حالت شبکه روی برد</label>
-                  <select id="setWifiNetMode">
-                    <option value="0">ترکیبی هوشمند (مودم + هات‌اسپات هم‌زمان - پیش‌فرض)</option>
-                    <option value="1">فقط هات‌اسپات مستقیم خود دستگاه (۱۹۲.۱۶۸.۴.۱)</option>
-                    <option value="2">فقط مودم سالن (هات‌اسپات برد خاموش)</option>
-                  </select>
-                </div>
-                <div class="switch-row mt-8">
-                  <span>وای‌فای هنگام روشن شدن برد فعال باشد (در غیر این صورت درخواستی)</span>
-                  <input type="checkbox" id="chkWifiAlwaysOn" class="chk">
-                </div>
-                <div class="field mt-8">
-                  <label>خاموشی خودکار در حالت درخواستی</label>
-                  <select id="setWifiAutoOff">
-                    <option value="0">غیرفعال (بدون خاموشی خودکار)</option>
-                    <option value="15">پس از ۱۵ دقیقه</option>
-                    <option value="30">پس از ۳۰ دقیقه</option>
-                    <option value="60">پس از ۶۰ دقیقه</option>
-                  </select>
-                </div>
-                <button class="btn primary full" onclick="saveWifiModeSettings()">ذخیره حالت شبکه برد</button>
-
                 <div class="divider"></div>
                 <div class="sub-grp-title">نام و رمز هات‌اسپات مستقیم برد</div>
                 <div class="grid-2">
                   <div class="field">
                     <label>نام هات‌اسپات دستگاه</label>
-                    <input type="text" id="setApSsid" placeholder="نام هات‌اسپات">
+                    <input type="text" id="setApSsid" placeholder="Mushroom_Hall_Ctrl">
                   </div>
                   <div class="field">
                     <label>رمز هات‌اسپات (حداقل ۸ کاراکتر)</label>
@@ -480,21 +460,17 @@
               </div>
 
               <div class="divider"></div>
-              <div class="sub-grp-title">اینترنت از راه دور (MQTT) و اشتراک‌گذاری</div>
-              <div id="mqttConnSummary" class="info-note">وضعیت اتصال اینترنتی: غیرفعال</div>
-              <div class="switch-row mt-8"><span>فعال‌سازی کنترل از راه دور با اینترنت (MQTT)</span><input type="checkbox" id="chkMqttEn" class="chk"></div>
-              <div class="btn-row mt-8">
-                <button class="btn primary sm" onclick="saveMqttSettings()">ذخیره وضعیت اینترنت</button>
-                <button class="btn outline sm" onclick="showQrPairingModal()">نمایش QR Code</button>
-                <button class="btn ghost sm" onclick="copyPwaPairingLink()">کپی کد</button>
-                <button class="btn ghost sm" onclick="sharePwaPairingLink()">ارسال به گوشی</button>
+              <div class="sub-grp-title">راهنمای سریع ارتباط</div>
+              <div class="muted" style="line-height:1.7">
+                • <b>مستقیم (بدون اینترنت):</b> گوشی را به وای‌فای برد وصل کرده و نشانی <b>http://192.168.4.1</b> را باز کنید.<br>
+                • <b>اینترنتی (از راه دور):</b> برد را یک بار به وای‌فای دارای اینترنت سالن وصل کنید و روی گوشی آیکون/لینک اپ را باز کنید.<br>
+                • <b>پیامکی (اضطراری):</b> در زمان قطعی کامل اینترنت، کنترل و هشدارها از طریق سیم‌کارت فعال است.
               </div>
 
               <details class="adv-details mt-8">
-                <summary>تنظیمات فنی سرور بروکر، کلید رمزنگاری و ورود دستی کد</summary>
+                <summary>تنظیمات فنی نصاب و سرور (مخفی برای کاربر عادی)</summary>
                 <div class="btn-row mb-8 mt-8">
-                  <button type="button" class="btn outline sm" onclick="applyMqttPreset('mqttcloud')">تنظیم آماده ایران (mqttcloud.ir)</button>
-                  <button type="button" class="btn ghost sm" onclick="applyMqttPreset('emqx')">تنظیم عمومی (EMQX)</button>
+                  <button type="button" class="btn outline sm" onclick="applyMqttPreset('mqttcloud')">بازگردانی پیش‌فرض سرور ایران (mqttcloud.ir)</button>
                 </div>
                 <div class="grid-2">
                   <div class="field">
@@ -507,16 +483,16 @@
                   </div>
                 </div>
                 <div class="field">
-                  <label>نشانی وب‌سوکت اپلیکیشن آنلاین (WSS/WS)</label>
+                  <label>نشانی وب‌سوکت اپلیکیشن آنلاین (WSS)</label>
                   <input type="text" id="setMqttWsUrl" dir="ltr" placeholder="wss://mqtt.mqttcloud.ir/mqtt">
                 </div>
                 <div class="grid-2">
                   <div class="field">
-                    <label>نام کاربری کارگزار (اختیاری)</label>
-                    <input type="text" id="setMqttUser" dir="ltr" placeholder="مثلاً mushroom_bnj1">
+                    <label>نام کاربری کارگزار</label>
+                    <input type="text" id="setMqttUser" dir="ltr" placeholder="mushroom_bnj1">
                   </div>
                   <div class="field">
-                    <label>رمز کارگزار (اختیاری)</label>
+                    <label>رمز کارگزار</label>
                     <div class="pass-wrap">
                       <input type="password" id="setMqttPass" dir="ltr" placeholder="رمز کارگزار">
                       <button type="button" class="btn-eye" onclick="togglePassVis('setMqttPass', this)" aria-label="نمایش رمز"></button>
@@ -525,12 +501,12 @@
                 </div>
                 <div class="grid-2">
                   <div class="field">
-                    <label>پیشوند تاپیک (در mqttcloud.ir همان نام کاربری)</label>
-                    <input type="text" id="setMqttPrefix" dir="ltr" placeholder="خالی = mh (مثلاً mushroom_bnj1)">
+                    <label>پیشوند تاپیک (Topic Prefix)</label>
+                    <input type="text" id="setMqttPrefix" dir="ltr" placeholder="mushroom_bnj1">
                   </div>
                   <div class="field">
-                    <label>Client ID وب/گوشی (در mqttcloud.ir مثلاً mh_web1)</label>
-                    <input type="text" id="setMqttWebCid" dir="ltr" placeholder="خالی = تصادفی (برای mqttcloud.ir: mh_web1)">
+                    <label>Client ID وب/گوشی</label>
+                    <input type="text" id="setMqttWebCid" dir="ltr" placeholder="mh_web1">
                   </div>
                 </div>
                 <div class="grid-2">
@@ -547,16 +523,52 @@
                   </div>
                 </div>
                 <div class="switch-row mt-8">
-                  <span>تطبیق دقیق Client ID برد بدون پسوند تصادفی (لازم برای mqttcloud.ir)</span>
-                  <input type="checkbox" id="chkMqttExactCid" class="chk">
+                  <span>تطبیق دقیق Client ID برد بدون پسوند تصادفی</span>
+                  <input type="checkbox" id="chkMqttExactCid" class="chk" checked>
                 </div>
                 <div class="field mt-8">
                   <label>نشانی سایت / هاست آنلاین برای لینک QR Code</label>
                   <input type="text" id="setMqttPwaUrl" dir="ltr" placeholder="https://behrooznj1368.github.io/mushroom-ctrl/">
                 </div>
                 <div class="btn-row">
-                  <button class="btn outline sm" onclick="regenMqttKey()">تولید کلید امن جدید</button>
-                  <button class="btn ghost sm" onclick="openMqttPairingModal()">ورود دستی کد اتصال</button>
+                  <button type="button" class="btn outline sm" onclick="regenMqttKey()">تولید کلید امن جدید</button>
+                </div>
+
+                <div class="divider"></div>
+                <div class="field">
+                  <label>نشانی مستقیم ماژول در این مرورگر</label>
+                  <div class="row-gap">
+                    <input type="text" id="setDirectUrl" dir="ltr" placeholder="http://192.168.4.1">
+                    <button type="button" class="btn outline sm" onclick="saveDirectUrlSetting()">ذخیره آدرس</button>
+                  </div>
+                </div>
+                <div class="wifi-direct-only">
+                  <div class="btn-row mt-8">
+                    <button type="button" class="btn primary sm" onclick="toggleWifiRadioNow(true)">روشن فوری وای‌فای</button>
+                    <button type="button" class="btn danger-outline sm" onclick="toggleWifiRadioNow(false)">خاموش فوری (حداقل برق)</button>
+                  </div>
+                  <div class="field mt-8">
+                    <label>حالت شبکه روی برد</label>
+                    <select id="setWifiNetMode">
+                      <option value="0">ترکیبی هوشمند (مودم + هات‌اسپات هم‌زمان - پیش‌فرض)</option>
+                      <option value="1">فقط هات‌اسپات مستقیم خود دستگاه (۱۹۲.۱۶۸.۴.۱)</option>
+                      <option value="2">فقط مودم سالن (هات‌اسپات برد خاموش)</option>
+                    </select>
+                  </div>
+                  <div class="switch-row mt-8">
+                    <span>وای‌فای هنگام روشن شدن برد فعال باشد</span>
+                    <input type="checkbox" id="chkWifiAlwaysOn" class="chk">
+                  </div>
+                  <div class="field mt-8">
+                    <label>خاموشی خودکار در حالت درخواستی</label>
+                    <select id="setWifiAutoOff">
+                      <option value="0">غیرفعال (بدون خاموشی خودکار)</option>
+                      <option value="15">پس از ۱۵ دقیقه</option>
+                      <option value="30">پس از ۳۰ دقیقه</option>
+                      <option value="60">پس از ۶۰ دقیقه</option>
+                    </select>
+                  </div>
+                  <button type="button" class="btn primary full" onclick="saveWifiModeSettings()">ذخیره حالت شبکه برد</button>
                 </div>
               </details>
             </div>

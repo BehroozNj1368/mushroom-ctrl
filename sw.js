@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushroom-ctrl-v19';
+const CACHE_NAME = 'mushroom-ctrl-v20';
 const SHELL_ASSETS = ['./', 'style.css', 'mqtt_bridge.js', 'app.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', event => {
