@@ -307,13 +307,12 @@
       </div>
       <div class="set-acc-body">
         <div class="field">
-          <label>رمز یکپارچه ۴ رقمی (مشترک بین وب‌اپ محلی، اینترنتی و منوی OLED روی برد؛ برای حذف قفل خالی ذخیره کنید)</label>
+          <label>رمز ۴ رقمی دستگاه (برای حذف قفل خالی بگذارید)</label>
           <div class="pass-wrap">
             <input type="password" id="setWebPass" inputmode="numeric" maxlength="4" placeholder="مثلاً 1234 (دقیقاً ۴ رقم)">
             <button type="button" class="btn-eye" onclick="togglePassVis('setWebPass', this)" aria-label="نمایش رمز"></button>
           </div>
         </div>
-        <div class="info-note">با فعال کردن این رمز، علاوه بر وب‌اپ (تا ۱۲ کاربر هم‌زمان)، ورود به تنظیمات روی نمایشگر ماژول و فرمان‌های اینترنتی نیز با همین پین ۴ رقمی در خود ماژول قفل و بررسی می‌شود.</div>
         <div class="row-gap">
           <button class="btn primary" onclick="savePasswordSetting()">ذخیره رمز عبور</button>
           <button id="btnLogout" class="btn danger-outline hidden" onclick="doLogout()">خروج از حساب کاربری</button>
@@ -411,8 +410,8 @@
                 </div>
                 <div class="divider"></div>
               </div>
-              <div class="sub-grp-title">شبکه‌های ذخیره‌شده (پشتیبان خودکار اینترنت)</div>
-              <div class="hint" id="wifiBankMeta">در صورت قطع اینترنت شبکه فعلی، دستگاه پس از چند ثانیه خودکار سراغ شبکه ذخیره‌شده بعدی می‌رود.</div>
+              <div class="sub-grp-title">شبکه‌های ذخیره‌شده</div>
+              <div class="hint" id="wifiBankMeta">در حال بررسی...</div>
               <div id="wifiBankList" class="wifi-list mt-8"></div>
             </div>
           </div>
@@ -460,12 +459,32 @@
               </div>
 
               <div class="divider"></div>
-              <div class="sub-grp-title">راهنمای سریع ارتباط</div>
-              <div class="muted" style="line-height:1.7">
-                • <b>مستقیم (بدون اینترنت):</b> گوشی را به وای‌فای برد وصل کرده و نشانی <b>http://192.168.4.1</b> را باز کنید.<br>
-                • <b>اینترنتی (از راه دور):</b> برد را یک بار به وای‌فای دارای اینترنت سالن وصل کنید و روی گوشی آیکون/لینک اپ را باز کنید.<br>
-                • <b>پیامکی (اضطراری):</b> در زمان قطعی کامل اینترنت، کنترل و هشدارها از طریق سیم‌کارت فعال است.
+              <div class="field">
+                <label>حالت ارتباطی روی برد</label>
+                <select id="setWifiNetMode">
+                  <option value="0">خودکار (مودم + هات‌اسپات)</option>
+                  <option value="1">فقط مستقیم (هات‌اسپات)</option>
+                  <option value="2">فقط مودم سالن</option>
+                  <option value="3">دیتای سیم‌کارت (وای‌فای خاموش)</option>
+                </select>
               </div>
+              <div class="grid-2 mt-8">
+                <div class="field">
+                  <label>خاموشی خودکار هات‌اسپات (نبود کاربر)</label>
+                  <select id="setApIdleOff">
+                    <option value="0">غیرفعال (همیشه روشن)</option>
+                    <option value="5">پس از ۵ دقیقه</option>
+                    <option value="10">پس از ۱۰ دقیقه</option>
+                    <option value="15">پس از ۱۵ دقیقه</option>
+                    <option value="30">پس از ۳۰ دقیقه</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>APN دیتای سیم‌کارت (خالی = خودکار)</label>
+                  <input type="text" id="setSimApn" dir="ltr" placeholder="mcinet / mtnirancell / rightel">
+                </div>
+              </div>
+              <button type="button" class="btn primary full mt-8" onclick="saveWifiModeSettings()">ذخیره حالت ارتباطی برد</button>
 
               <details class="adv-details mt-8">
                 <summary>تنظیمات فنی نصاب و سرور (مخفی برای کاربر عادی)</summary>
@@ -547,20 +566,12 @@
                     <button type="button" class="btn primary sm" onclick="toggleWifiRadioNow(true)">روشن فوری وای‌فای</button>
                     <button type="button" class="btn danger-outline sm" onclick="toggleWifiRadioNow(false)">خاموش فوری (حداقل برق)</button>
                   </div>
-                  <div class="field mt-8">
-                    <label>حالت شبکه روی برد</label>
-                    <select id="setWifiNetMode">
-                      <option value="0">ترکیبی هوشمند (مودم + هات‌اسپات هم‌زمان - پیش‌فرض)</option>
-                      <option value="1">فقط هات‌اسپات مستقیم خود دستگاه (۱۹۲.۱۶۸.۴.۱)</option>
-                      <option value="2">فقط مودم سالن (هات‌اسپات برد خاموش)</option>
-                    </select>
-                  </div>
                   <div class="switch-row mt-8">
                     <span>وای‌فای هنگام روشن شدن برد فعال باشد</span>
                     <input type="checkbox" id="chkWifiAlwaysOn" class="chk">
                   </div>
                   <div class="field mt-8">
-                    <label>خاموشی خودکار در حالت درخواستی</label>
+                    <label>خاموشی خودکار کل وای‌فای در حالت درخواستی</label>
                     <select id="setWifiAutoOff">
                       <option value="0">غیرفعال (بدون خاموشی خودکار)</option>
                       <option value="15">پس از ۱۵ دقیقه</option>
@@ -568,7 +579,7 @@
                       <option value="60">پس از ۶۰ دقیقه</option>
                     </select>
                   </div>
-                  <button type="button" class="btn primary full" onclick="saveWifiModeSettings()">ذخیره حالت شبکه برد</button>
+                  <button type="button" class="btn outline full" onclick="saveWifiModeSettings()">ذخیره تنظیمات راه‌اندازی وای‌فای</button>
                 </div>
               </details>
             </div>
@@ -736,9 +747,6 @@
           <input type="number" min="1" max="120" id="auxCooldownMin">
         </div>
         <div id="auxInputsWrap" class="stack-list mt-8"></div>
-        <div class="info-note mt-8">
-          راهنمای سیم‌کشی: پراب دمای پایه <strong>۱۵</strong> نیازمند مقاومت پول‌آپ <strong>4.7k</strong> به <strong>3.3V</strong> است. ورودی‌های <strong>۳۶ (VP)</strong> و <strong>۳۹ (VN)</strong> برای سنسور حرکتی (مثل PIR) مستقیم وصل می‌شوند ولی برای کلید/مگنت درب به مقاومت پول‌آپ یا پول‌داون (4.7k–10k) نیاز دارند. پیش از فعال‌کردن هشدار، وضعیت زنده پین را در کارت بالا چک کنید.
-        </div>
         <button class="btn primary full mt-8" onclick="saveAuxSettings()">ذخیره تنظیمات اتاق مجاور و حسگرهای جانبی</button>
       </div>
     </div>
@@ -753,7 +761,6 @@
         <span class="set-acc-chev">▼</span>
       </div>
       <div class="set-acc-body">
-        <p class="muted">این تنظیمات با تغییر برنامه‌های کشت جابجا نمی‌شوند.</p>
         <div class="grid-2">
           <div class="field">
             <label>سقف بحرانی دمای بستر (درجه)</label>
@@ -806,7 +813,7 @@
           <button class="btn danger-outline" onclick="confirmFactoryReset()">ریست فکتوری (پاک‌سازی کامل)</button>
         </div>
         <div class="divider"></div>
-        <div class="sub-grp-title">پشتیبان‌گیری و بازیابی تنظیمات داخلی (ایپرام / NVS)</div>
+        <div class="sub-grp-title">پشتیبان‌گیری و بازیابی تنظیمات</div>
         <div class="row-gap mt-8">
           <button class="btn outline sm" onclick="backupDownloadPhone()">دانلود فایل بکاپ روی گوشی</button>
           <button class="btn outline sm" onclick="backupSaveToSd()">ذخیره بکاپ روی کارت SD</button>
@@ -816,7 +823,6 @@
             <input type="file" id="backupFileInp" accept=".json,application/json" style="display:none" onchange="restoreBackupFromFile(this)">
           </label>
         </div>
-        <div class="info-note mt-8">نکته: «راه‌اندازی مجدد دستگاه» فقط برد را ریست نرم‌افزاری می‌کند و هیچ تنظیم یا فایلی پاک نمی‌شود؛ اما «ریست فکتوری» تنظیمات ایپرام (NVS) و در صورت انتخاب، کل اطلاعات کارت SD را به حالت کارخانه برمی‌گرداند.</div>
       </div>
     </div>
 

@@ -849,6 +849,8 @@ function startMqttTransport(prof) {
       if (latestStatus && obj.deviceConfig) {
         latestStatus.deviceConfig = obj.deviceConfig;
         if (obj.wifiNetMode !== undefined) latestStatus.wifiNetMode = Number(obj.wifiNetMode);
+        if (obj.apIdleOffMin !== undefined) latestStatus.apIdleOffMin = Number(obj.apIdleOffMin);
+        if (obj.simApn !== undefined) latestStatus.simApn = obj.simApn;
         if (obj.mac) latestStatus.macAddress = obj.mac;
         if (obj.sim) latestStatus.sim = Object.assign({}, latestStatus.sim || {}, obj.sim);
         if (latestStatus.mqtt) {
@@ -1140,7 +1142,7 @@ function startDashboardLoop() {
       if (connMode === 'mqtt') {
         mqTick++;
         if (mqTick % 2 === 0) sendMqttControlMsg('ping');
-        if (isConnectedNow && mqttLastStateAt && (Date.now() - mqttLastStateAt > 40000)) {
+        if (isConnectedNow && mqttLastStateAt && (Date.now() - mqttLastStateAt > 75000)) {
           isConnectedNow = false;
           mqttWaitTimedOut = true;
           enterDisconnectedUi('اینترنت شما وصل است، اما ماژول سالن آنلاین نیست.');
@@ -3105,10 +3107,12 @@ function updateSettingsSummaries(st) {
   setTxt('sub-rtc', `${faNum(s.jalaliDate || '--')} — ساعت ${faNum(s.timeString || '--:--')}`);
   const netModeNum = Number(st.wifiNetMode !== undefined ? st.wifiNetMode : 0);
   const netModeFa = netModeNum === 1 ? 'فقط مستقیم (هات‌اسپات)'
-                  : (netModeNum === 2 ? 'فقط مودم سالن' : 'ترکیبی هوشمند (مودم + هات‌اسپات)');
+                  : (netModeNum === 2 ? 'فقط مودم سالن'
+                  : (netModeNum === 3 ? 'دیتای سیم‌کارت (وای‌فای خاموش)' : 'خودکار (مودم + هات‌اسپات)'));
   const mq = st.mqtt || {};
   const mqShort = mq.enabled ? (mq.connected ? ' | اینترنت: متصل' : ' | اینترنت: در انتظار') : ' | اینترنت: خاموش';
-  setTxt('sub-wifi', `${st.wifiRadioOn ? 'روشن' : 'خاموش'} (${netModeFa})${mqShort}`);
+  const radioShort = (netModeNum === 3) ? 'دیتای سیم' : (st.wifiRadioOn ? 'روشن' : 'خاموش');
+  setTxt('sub-wifi', `${radioShort} (${netModeFa})${mqShort}`);
 
   const netBox = document.getElementById('wifiDeviceNetInfo');
   if (netBox) {
@@ -3116,16 +3120,17 @@ function updateSettingsSummaries(st) {
       renderAppConnPrefBar();
     } else {
       const parts = [];
-      parts.push(connMode === 'mqtt' ? 'اتصال: اینترنت (MQTT)' : 'اتصال: مستقیم');
+      parts.push(connMode === 'mqtt' ? 'اتصال: اینترنت' : 'اتصال: مستقیم');
       parts.push(`حالت برد: ${netModeFa}`);
+      if (netModeNum === 3 && sim.gprsTcpConnected && sim.gprsIp) parts.push(`IP سیم: ${sim.gprsIp}`);
       if (st.staIp) parts.push(`IP مودم: ${st.staIp}`);
-      if (st.wifiApActive !== false && netModeNum !== 2 && st.wifiRadioOn) parts.push(`هات‌اسپات: ۱۹۲.۱۶۸.۴.۱`);
+      if (st.wifiApActive && netModeNum !== 2 && netModeNum !== 3 && st.wifiRadioOn) parts.push(`هات‌اسپات: ۱۹۲.۱۶۸.۴.۱`);
       if (st.macAddress) parts.push(`MAC: ${st.macAddress}`);
       netBox.textContent = parts.join(' | ');
     }
   }
   setTxt('sub-wifi-modem', dc.wifiSsid ? `شبکه فعلی: ${dc.wifiSsid}${st.wifiStaConnected ? ' (متصل)' : ''}` : 'تنظیم مودم و شبکه‌های ذخیره‌شده');
-  setTxt('sub-wifi-adv', `${st.wifiRadioOn ? 'روشن' : 'خاموش'} (${netModeFa})${mq.enabled ? ' | اینترنت فعال' : ' | اینترنت خاموش'}`);
+  setTxt('sub-wifi-adv', `${radioShort} (${netModeFa})${mq.enabled ? ' | اینترنت فعال' : ' | اینترنت خاموش'}`);
 
   const mqBox = document.getElementById('mqttConnSummary');
   if (mqBox) {
@@ -3186,6 +3191,10 @@ function syncSettingsInputs(st) {
 
   const nmEl = document.getElementById('setWifiNetMode');
   if (nmEl) nmEl.value = String(st.wifiNetMode !== undefined ? st.wifiNetMode : 0);
+  const apIdleEl = document.getElementById('setApIdleOff');
+  if (apIdleEl) apIdleEl.value = String(st.apIdleOffMin !== undefined ? st.apIdleOffMin : 10);
+  const apnEl = document.getElementById('setSimApn');
+  if (apnEl && document.activeElement !== apnEl) apnEl.value = st.simApn || '';
   document.getElementById('chkWifiAlwaysOn').checked = !!dc.wifiAlwaysOn;
   document.getElementById('setWifiAutoOff').value = String(dc.wifiAutoOffMin || 0);
   document.getElementById('setApSsid').value = dc.apSsid || 'Mushroom_Hall_Ctrl';
@@ -3453,16 +3462,22 @@ async function saveHardwareSettings() {
 
 async function saveWifiModeSettings() {
   try {
+    const nm = parseInt(document.getElementById('setWifiNetMode').value, 10);
+    const apIdle = parseInt(document.getElementById('setApIdleOff').value, 10);
+    const simApn = (document.getElementById('setSimApn').value || '').trim();
     const res = await apiCall('/api/cmd/device', {
       method: 'POST',
       body: {
-        wifiNetMode: parseInt(document.getElementById('setWifiNetMode').value, 10) || 0,
+        wifiNetMode: Number.isNaN(nm) ? 0 : nm,
+        apIdleOffMin: Number.isNaN(apIdle) ? 10 : apIdle,
+        simApn: simApn,
         wifiAlwaysOn: !!document.getElementById('chkWifiAlwaysOn').checked,
         wifiAutoOffMin: parseInt(document.getElementById('setWifiAutoOff').value, 10) || 0
       }
     });
-    showToast(res.message || 'تنظیمات حالت شبکه ذخیره شد.');
+    showToast(res.message || 'تنظیمات ارتباطی برد ذخیره شد.');
     refreshStatus(false);
+    if (connMode === 'mqtt') loadDevConfigRemote(true);
   } catch {}
 }
 
@@ -3639,11 +3654,9 @@ function renderWifiBankList(nets, activeSsid) {
   if (!box) return;
   const list = Array.isArray(nets) ? nets : [];
   if (meta) {
-    const nvsCnt = list.filter(x => x.inNvs).length;
-    const sdCnt = list.length - nvsCnt;
     meta.textContent = list.length
-      ? `مجموع ${faNum(list.length)} شبکه ذخیره شده (${faNum(nvsCnt)} مورد در حافظه برد + ${faNum(sdCnt)} مورد در کارت SD)`
-      : 'هنوز هیچ شبکه وای‌فایی در بانک ذخیره نشده است.';
+      ? `${faNum(list.length)} شبکه ذخیره‌شده`
+      : 'شبکه‌ای ذخیره نشده است.';
   }
   if (!list.length) {
     box.innerHTML = '<div class="muted">هنوز شبکه‌ای ذخیره نشده؛ با دکمه جست‌وجوی بالا یک مودم یا هات‌اسپات اضافه کنید.</div>';
@@ -3653,14 +3666,11 @@ function renderWifiBankList(nets, activeSsid) {
   box.innerHTML = list.map(item => {
     const isAct = !!item.active || (activeSsid && item.ssid === activeSsid);
     const sEsc = escHtml(item.ssid).replace(/'/g, '&#39;');
-    const tierCls = item.inNvs ? 'nvs' : 'sd';
-    const tierLbl = item.inNvs ? 'حافظه برد (NVS)' : 'کارت SD';
     return `
       <div class="wifi-row ${isAct ? 'active-net' : ''}">
         <div class="wifi-row-main">
           <span class="wifi-ssid" dir="ltr">${escHtml(item.ssid)}</span>
-          <span class="wifi-tier ${tierCls}">${tierLbl}</span>
-          ${isAct ? '<span class="wifi-tier live">متصل الان</span>' : ''}
+          ${isAct ? '<span class="wifi-tier live">متصل</span>' : ''}
         </div>
         ${canEdit ? `
         <div class="row-compact">
@@ -3869,11 +3879,8 @@ function showQrPairingModal() {
   const qrSvg = (window.MqttCryptoBridge && window.MqttCryptoBridge.makeQrSvg)
     ? window.MqttCryptoBridge.makeQrSvg(info.fullText, 210)
     : '';
-  const isMqttCloud = /mqttcloud\.ir/i.test(info.prof.brokerHost || info.prof.wsUrl || '');
   openModal(`
     <h3>کد اتصال سریع (QR Code و اشتراک‌گذاری)</h3>
-    <p class="muted">با اسکن این کد QR یا باز کردن لینک زیر در کروم گوشی، صفحه اینترنتی خودکار متصل و آماده نصب می‌شود:</p>
-    ${isMqttCloud ? '<div class="info-note mb-8">توجه در پلن رایگان mqttcloud.ir: ظرفیت هم‌زمان ۲ کلاینت است (۱ برد + ۱ اپ). هنگام تست با گوشی، صفحه کامپیوتر را ببندید.</div>' : ''}
     ${qrSvg ? `<div class="qr-wrap">${qrSvg}</div>` : ''}
     <div class="field">
       <label>لینک آماده سایت + کد اتصال</label>
