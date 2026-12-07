@@ -240,6 +240,11 @@ function renderAppConnPrefBar() {
   }
 }
 
+function setTxt(id, t) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = t;
+}
+
 function resetDisconnectedUi() {
   ['sHallTemp', 'sHallHum', 'sDew', 'sChambTemp'].forEach(id => {
     const x = document.getElementById(id);
@@ -382,7 +387,7 @@ function mqttSendCmd(payload) {
         mqttPendingAcks.delete(seq);
         resolve({ ok: false, message: 'پاسخی از دستگاه دریافت نشد؛ آنلاین بودن اینترنت سالن را بررسی کنید.' });
       }
-    }, 8000);
+    }, 14000);
     mqttPendingAcks.set(seq, { resolve, timer });
 
     if (!mqttClient.publish('cmd', pkt)) {
@@ -418,6 +423,9 @@ async function apiCallViaMqtt(url, opts = {}) {
       return { ok: false, message: 'تغییر وای‌فای و هات‌اسپات برای جلوگیری از قطع اینترنت سالن فقط در اتصال مستقیم محلی فعال است.' };
     }
     return mqttSendCmd({ op: 'dev_cfg', patch: body });
+  }
+  if (pathOnly === '/api/cmd/mqtt') {
+    return { ok: false, message: 'تغییر تنظیمات کارگزار/کلید MQTT برای جلوگیری از قطع ارتباط فقط در اتصال مستقیم محلی مجاز است.' };
   }
   if (pathOnly === '/api/cmd/aux') return mqttSendCmd({ op: 'aux_cfg', patch: body });
   if (pathOnly === '/api/rtc/set') return mqttSendCmd(Object.assign({ op: 'rtc_set' }, body));
@@ -587,8 +595,9 @@ function translateMqttState(m) {
     uptimeSec: Number(m.up || 0),
     freeHeapBytes: Number(m.kb || 0) * 1024,
     ipAddress: m.ip || '',
-    wifiStaConnected: true,
-    wifiRadioOn: true,
+    wifiNetMode: (m.wnm !== undefined) ? Number(m.wnm) : (prev.wifiNetMode !== undefined ? prev.wifiNetMode : 0),
+    wifiStaConnected: (m.wst !== undefined) ? !!m.wst : (Number(m.wnm) !== 3),
+    wifiRadioOn: (m.wra !== undefined) ? !!m.wra : (Number(m.wnm) !== 3),
     climateState: Number(m.clm || 0),
     visitModeActive: !!m.vis,
     visitTimeRemainingSec: Number(m.vr || 0),
@@ -622,7 +631,8 @@ function translateMqttState(m) {
     sim: Object.assign({}, prev.sim || {}, {
       netState: Number(m.sn || 0),
       signalBars: Number(m.sb || 0),
-      operatorName: m.so || ''
+      operatorName: m.so || '',
+      gprsTcpConnected: (m.gp !== undefined) ? !!m.gp : !!(prev.sim && prev.sim.gprsTcpConnected)
     }),
     sensors: {
       hallTemp: Number(m.ht || 0),
@@ -1142,7 +1152,8 @@ function startDashboardLoop() {
       if (connMode === 'mqtt') {
         mqTick++;
         if (mqTick % 2 === 0) sendMqttControlMsg('ping');
-        if (isConnectedNow && mqttLastStateAt && (Date.now() - mqttLastStateAt > 75000)) {
+        const staleMs = (latestStatus && Number(latestStatus.wifiNetMode) === 3) ? 110000 : 85000;
+        if (isConnectedNow && mqttLastStateAt && (Date.now() - mqttLastStateAt > staleMs)) {
           isConnectedNow = false;
           mqttWaitTimedOut = true;
           enterDisconnectedUi('اینترنت شما وصل است، اما ماژول سالن آنلاین نیست.');
@@ -1311,7 +1322,10 @@ function renderHeaderAndAlerts(st) {
 
   const wb = document.getElementById('hdrWifiBadge');
   if (wb) {
-    if (!st.wifiRadioOn) { wb.textContent = 'شبکه خاموش'; wb.className = 'net-chip err'; }
+    if (Number(st.wifiNetMode) === 3) {
+      wb.textContent = (st.sim && st.sim.gprsTcpConnected) ? 'دیتای سیم‌کارت' : 'حالت دیتای سیم';
+      wb.className = 'net-chip';
+    } else if (!st.wifiRadioOn) { wb.textContent = 'شبکه خاموش'; wb.className = 'net-chip err'; }
     else if (st.wifiStaConnected) { wb.textContent = 'متصل به مودم'; wb.className = 'net-chip'; }
     else { wb.textContent = 'هات‌اسپات فعال'; wb.className = 'net-chip'; }
   }
@@ -1828,30 +1842,47 @@ function confirmForceRelay(ch, mode) {
   setRelayMode(ch, mode, true);
 }
 
-async function cmdServo(action) {
+async function cmdServo(action, confirmed = false) {
   try {
     const res = await apiCall('/api/cmd/servo', {
       method: 'POST',
-      body: { action, ms: 1000 }
+      body: { action, ms: 1000, confirmed: !!confirmed }
     });
-    showToast(res.message || 'فرمان دریچه ارسال شد.', res.ok ? 'ok' : 'err');
+    if (res && res.needsConfirm) {
+      openModal(`
+        <h3>تأیید حرکت دستی دریچه بخاری</h3>
+        <p>${escHtml(res.message || 'آیا از اعمال فرمان دستی دریچه بخاری اطمینان دارید؟')}</p>
+        <div class="btn-row">
+          <button type="button" class="btn danger" onclick="confirmForceServo('${escHtml(action)}')">تأیید و اجرا</button>
+          <button type="button" class="btn ghost" onclick="closeModal()">انصراف</button>
+        </div>
+      `);
+      return;
+    }
+    showToast((res && res.message) || 'فرمان دریچه ارسال شد.', (res && res.ok) ? 'ok' : 'err');
     refreshStatus(false);
   } catch (e) {
-    showToast(e.message || 'خطا در فرمان سروو', 'err');
+    showToast((e && e.message) || 'خطا در فرمان سروو', 'err');
   }
+}
+
+function confirmForceServo(action) {
+  closeModal();
+  cmdServo(action, true);
 }
 
 async function saveActuatorSection(ch) {
   const num = id => parseFloat(enDigits(document.getElementById(id).value));
   const intV = id => parseInt(enDigits(document.getElementById(id).value), 10);
   const chk = id => !!document.getElementById(id).checked;
+  const okNum = (...vals) => vals.every(v => typeof v === 'number' && !Number.isNaN(v) && Number.isFinite(v));
   let patch = {};
 
   if (ch === 0) {
     const coolOn = num('cfg-coolOn');
     const coolOff = num('cfg-coolOff');
-    if (Number.isNaN(coolOn) || Number.isNaN(coolOff) || coolOn <= coolOff) {
-      return showToast('دمای روشن شدن سرمایش باید بیشتر از دمای خاموش شدن آن باشد.', 'err');
+    if (!okNum(coolOn, coolOff) || coolOn <= coolOff) {
+      return showToast('دمای روشن شدن سرمایش باید معتبر و بیشتر از دمای خاموش شدن باشد.', 'err');
     }
     const circOnV = intV('cfg-circOnMin');
     const circOffV = intV('cfg-circOffMin');
@@ -1861,74 +1892,91 @@ async function saveActuatorSection(ch) {
       tempMax: coolOn,
       tempHysteresis: +(coolOn - coolOff).toFixed(1),
       enableCirculationControl: chk('cfg-enCirc'),
-      cycleCircOnSec: !Number.isNaN(circOnV) ? Math.max(60, circOnV * 60) : (curAc.cycleCircOnSec || 60),
-      cycleCircOffSec: !Number.isNaN(circOffV) ? Math.max(60, circOffV * 60) : (curAc.cycleCircOffSec || 300)
+      cycleCircOnSec: okNum(circOnV) ? Math.max(60, circOnV * 60) : (curAc.cycleCircOnSec || 60),
+      cycleCircOffSec: okNum(circOffV) ? Math.max(60, circOffV * 60) : (curAc.cycleCircOffSec || 300)
     };
   } else if (ch === 1) {
+    const pToF = intV('cfg-pToFan'), fToP = intV('cfg-fanToP');
+    if (!okNum(pToF, fToP)) return showToast('لطفاً زمان‌های پیش‌خیس و تاخیر پمپ را به‌صورت عددی وارد کنید.', 'err');
     patch = {
       pumpInCool: chk('cfg-pCool'),
       pumpInHeat: chk('cfg-pHeat'),
       pumpInCirc: chk('cfg-pCirc'),
-      pumpToFanOnDelaySec: Math.max(0, intV('cfg-pToFan')),
-      fanToPumpOffDelaySec: Math.max(0, intV('cfg-fanToP'))
+      pumpToFanOnDelaySec: Math.max(0, pToF),
+      fanToPumpOffDelaySec: Math.max(0, fToP)
     };
   } else if (ch === 2) {
+    const exhM = intV('cfg-exhMode'), vOn = intV('cfg-ventOnMin'), vOff = intV('cfg-ventOffMin');
+    const cToE = intV('cfg-cToExh'), eOff = intV('cfg-exhOffMin'), hCrit = num('cfg-humCrit'), dSec = intV('cfg-dehumSec');
+    if (!okNum(exhM, vOn, vOff, cToE, eOff, hCrit, dSec)) {
+      return showToast('لطفاً تمام مقادیر عددی فن خروجی را به‌درستی وارد کنید.', 'err');
+    }
     patch = {
       enableCO2VentControl: chk('cfg-enCo2'),
-      exhaustMode: intV('cfg-exhMode'),
-      cycleVentOnSec: Math.max(60, intV('cfg-ventOnMin') * 60),
-      cycleVentOffSec: Math.max(60, intV('cfg-ventOffMin') * 60),
-      coolerToExhOnDelaySec: Math.max(0, intV('cfg-cToExh')),
-      exhOffDelaySec: Math.max(0, intV('cfg-exhOffMin') * 60),
+      exhaustMode: exhM,
+      cycleVentOnSec: Math.max(60, vOn * 60),
+      cycleVentOffSec: Math.max(60, vOff * 60),
+      coolerToExhOnDelaySec: Math.max(0, cToE),
+      exhOffDelaySec: Math.max(0, eOff * 60),
       exhDehumEnable: chk('cfg-exhDehum'),
-      humidityMaxCritical: num('cfg-humCrit'),
-      exhDehumPulseSec: Math.max(10, intV('cfg-dehumSec'))
+      humidityMaxCritical: hCrit,
+      exhDehumPulseSec: Math.max(10, dSec)
     };
   } else if (ch === 3) {
     const hMin = num('cfg-humMin'), hMax = num('cfg-humMax');
-    if (hMin >= hMax) return showToast('حد پایین رطوبت باید کمتر از حد بالا باشد.', 'err');
-    const mOn = Math.max(0, intV('cfg-mistOnMin')) * 60 + Math.max(0, intV('cfg-mistOnSec'));
+    const mMin = intV('cfg-mistOnMin'), mSec = intV('cfg-mistOnSec'), mWait = intV('cfg-mistWait');
+    if (!okNum(hMin, hMax) || hMin >= hMax) return showToast('حد پایین رطوبت باید معتبر و کمتر از حد بالا باشد.', 'err');
+    if (!okNum(mMin, mSec, mWait)) return showToast('لطفاً مدت پاشش و زمان استراحت رطوبت‌ساز را صحیح وارد کنید.', 'err');
+    const mOn = Math.max(0, mMin) * 60 + Math.max(0, mSec);
     patch = {
       enableHumidityControl: chk('cfg-enHum'),
-      mistMode: intV('cfg-mistMode'),
+      mistMode: intV('cfg-mistMode') || 0,
       humidityMin: hMin,
       humidityMax: hMax,
       mistPulseOnSec: Math.max(1, mOn),
-      mistPulseWaitMin: Math.max(0, intV('cfg-mistWait')),
+      mistPulseWaitMin: Math.max(0, mWait),
       mistLockWithPump: chk('cfg-lockPump'),
       mistLockWithHeat: chk('cfg-lockHeat')
     };
   } else if (ch === 4) {
     const heatOn = num('cfg-heatOn');
     const heatOff = num('cfg-heatOff');
-    if (Number.isNaN(heatOn) || Number.isNaN(heatOff) || heatOff <= heatOn) {
-      return showToast('دمای خاموش شدن گرمایش باید بیشتر از دمای روشن شدن آن باشد.', 'err');
+    const chDiff = num('cfg-chDiff'), hPct = intV('cfg-hStepPct'), hSec = intV('cfg-hStepSec'), purgeM = intV('cfg-purgeMin');
+    if (!okNum(heatOn, heatOff) || heatOff <= heatOn) {
+      return showToast('دمای خاموش شدن گرمایش باید معتبر و بیشتر از دمای روشن شدن آن باشد.', 'err');
     }
+    if (!okNum(chDiff, hPct, hSec, purgeM)) return showToast('لطفاً تمام فیلدهای عددی گرمایش را صحیح وارد کنید.', 'err');
     patch = {
       tempMin: heatOn,
       heatHysteresis: +(heatOff - heatOn).toFixed(1),
-      chamberDiffMin: num('cfg-chDiff'),
-      heatStepPercent: Math.min(100, Math.max(1, intV('cfg-hStepPct'))),
-      heatStepIntervalSec: Math.max(5, intV('cfg-hStepSec')),
-      heaterPostPurgeSec: Math.max(0, intV('cfg-purgeMin') * 60)
+      chamberDiffMin: chDiff,
+      heatStepPercent: Math.min(100, Math.max(1, hPct)),
+      heatStepIntervalSec: Math.max(5, hSec),
+      heaterPostPurgeSec: Math.max(0, purgeM * 60)
     };
   } else if (ch === 5) {
+    const faPost = intV('cfg-faPostMin');
+    if (!okNum(faPost)) return showToast('لطفاً زمان تاخیر هوای تازه را وارد کنید.', 'err');
     patch = {
       freshAirFollowCooler: chk('cfg-faFollow'),
-      freshAirPostDelaySec: Math.max(0, intV('cfg-faPostMin') * 60)
+      freshAirPostDelaySec: Math.max(0, faPost * 60)
     };
   } else if (ch === 6) {
+    const auxOff = num('cfg-auxOff');
+    if (!okNum(auxOff)) return showToast('لطفاً اختلاف دمای سرمایش کمکی را صحیح وارد کنید.', 'err');
     patch = {
       auxCoolEnable: chk('cfg-auxEn'),
-      auxCoolTempOffset: num('cfg-auxOff')
+      auxCoolTempOffset: auxOff
     };
   } else if (ch === 7) {
+    const onH = intV('cfg-lOnH'), onM = intV('cfg-lOnM'), offH = intV('cfg-lOffH'), offM = intV('cfg-lOffM');
+    if (!okNum(onH, onM, offH, offM)) return showToast('لطفاً ساعت و دقیقه روشنایی را صحیح وارد کنید.', 'err');
     patch = {
       lightTimerEnable: chk('cfg-lEn'),
-      lightOnHour: Math.min(23, Math.max(0, intV('cfg-lOnH'))),
-      lightOnMin: Math.min(59, Math.max(0, intV('cfg-lOnM'))),
-      lightOffHour: Math.min(23, Math.max(0, intV('cfg-lOffH'))),
-      lightOffMin: Math.min(59, Math.max(0, intV('cfg-lOffM')))
+      lightOnHour: Math.min(23, Math.max(0, onH)),
+      lightOnMin: Math.min(59, Math.max(0, onM)),
+      lightOffHour: Math.min(23, Math.max(0, offH)),
+      lightOffMin: Math.min(59, Math.max(0, offM))
     };
   }
 
@@ -2169,10 +2217,16 @@ async function editProgram(fileId) {
 async function submitProgramEdit(fileId, runNow = false) {
   const num = id => parseFloat(enDigits(document.getElementById(id).value));
   const intV = id => parseInt(enDigits(document.getElementById(id).value), 10);
+  const okNum = (...vals) => vals.every(v => typeof v === 'number' && !Number.isNaN(v) && Number.isFinite(v));
   const cOn = num('ep-cOn'), cOff = num('ep-cOff');
   const hOn = num('ep-hOn'), hOff = num('ep-hOff');
-  if (cOn <= cOff || hOff <= hOn) {
+  const compMax = num('ep-compMax'), hMin = num('ep-hMin'), hMax = num('ep-hMax');
+  const vOn = intV('ep-vOn'), vOff = intV('ep-vOff'), mMin = intV('ep-mMin'), mSec = intV('ep-mSec'), mWait = intV('ep-mWait');
+  if (!okNum(cOn, cOff, hOn, hOff) || cOn <= cOff || hOff <= hOn) {
     return showToast('محدوده دماهای روشن و خاموش معتبر نیست.', 'err');
+  }
+  if (!okNum(compMax, hMin, hMax, vOn, vOff, mMin, mSec, mWait) || hMin >= hMax) {
+    return showToast('لطفاً تمام فیلدهای رطوبت و تایمرها را به‌درستی وارد کنید.', 'err');
   }
   const payload = {
     fileId,
@@ -2183,13 +2237,13 @@ async function submitProgramEdit(fileId, runNow = false) {
       tempHysteresis: +(cOn - cOff).toFixed(1),
       tempMin: hOn,
       heatHysteresis: +(hOff - hOn).toFixed(1),
-      compostTempMax: num('ep-compMax'),
-      humidityMin: num('ep-hMin'),
-      humidityMax: num('ep-hMax'),
-      cycleVentOnSec: Math.max(60, intV('ep-vOn') * 60),
-      cycleVentOffSec: Math.max(60, intV('ep-vOff') * 60),
-      mistPulseOnSec: Math.max(1, intV('ep-mMin') * 60 + intV('ep-mSec')),
-      mistPulseWaitMin: Math.max(0, intV('ep-mWait'))
+      compostTempMax: compMax,
+      humidityMin: hMin,
+      humidityMax: hMax,
+      cycleVentOnSec: Math.max(60, vOn * 60),
+      cycleVentOffSec: Math.max(60, vOff * 60),
+      mistPulseOnSec: Math.max(1, Math.max(0, mMin) * 60 + Math.max(0, mSec)),
+      mistPulseWaitMin: Math.max(0, mWait)
     }
   };
   try {
@@ -2804,7 +2858,10 @@ function fileLabelFa(fn) {
 }
 
 function downloadCycleCsv(cycleId, fn) {
-  let url = `/api/cycles/download?id=${encodeURIComponent(cycleId)}&file=${encodeURIComponent(fn)}`;
+  if (connMode === 'mqtt') {
+    return showToast('دانلود فایل‌های اکسل فقط در اتصال مستقیم محلی (وای‌فای سالن) ممکن است.', 'err');
+  }
+  let url = resolveDirectUrl(`/api/cycles/download?id=${encodeURIComponent(cycleId)}&file=${encodeURIComponent(fn)}`);
   if (authToken) url += '&token=' + encodeURIComponent(authToken);
   window.location.href = url;
 }
@@ -3101,7 +3158,6 @@ function updateSettingsSummaries(st) {
   const dc = st.deviceConfig || {};
   const s = st.sensors || {};
   const sim = st.sim || {};
-  const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
 
   setTxt('sub-sec', dc.hasPassword ? 'رمز ورود فعال است' : 'ورود بدون رمز (آزاد)');
   setTxt('sub-rtc', `${faNum(s.jalaliDate || '--')} — ساعت ${faNum(s.timeString || '--:--')}`);
@@ -4224,6 +4280,9 @@ function clearAllSmsInbox() {
 }
 
 async function backupDownloadPhone() {
+  if (connMode === 'mqtt') {
+    return showToast('دانلود فایل پشتیبان فقط در اتصال مستقیم محلی امکان‌پذیر است.', 'err');
+  }
   try {
     const headers = {};
     if (authToken) headers['X-Auth-Token'] = authToken;
