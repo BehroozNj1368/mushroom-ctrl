@@ -385,8 +385,7 @@
               <span class="sub-acc-chev">▼</span>
             </div>
             <div class="sub-acc-body">
-              <div id="wifiRemoteOnlyNote" class="info-note hidden">برای جست‌وجو یا تغییر وای‌فای مودم، کنار دستگاه از طریق اتصال مستقیم (۱۹۲.۱۶۸.۴.۱) وارد شوید.</div>
-              <div id="wifiDirectControls" class="wifi-direct-only">
+              <div id="wifiDirectControls">
                 <div class="btn-row">
                   <button class="btn primary sm" id="btnScanWifi" onclick="scanWifiNetworks()" style="flex:1">جست‌وجوی وای‌فای‌های اطراف</button>
                   <button type="button" class="btn ghost sm" onclick="toggleManualWifiBox()">ورود دستی نام شبکه</button>
@@ -440,7 +439,7 @@
                 <button type="button" class="btn ghost sm" onclick="openMqttPairingModal()">ورود با لینک / کد</button>
               </div>
 
-              <div class="wifi-direct-only">
+              <div>
                 <div class="divider"></div>
                 <div class="sub-grp-title">نام و رمز هات‌اسپات مستقیم برد</div>
                 <div class="grid-2">
@@ -556,7 +555,7 @@
                     <button type="button" class="btn outline sm" onclick="saveDirectUrlSetting()">ذخیره آدرس</button>
                   </div>
                 </div>
-                <div class="wifi-direct-only">
+                <div>
                   <div class="btn-row mt-8">
                     <button type="button" class="btn primary sm" onclick="toggleWifiRadioNow(true)">روشن فوری وای‌فای</button>
                     <button type="button" class="btn danger-outline sm" onclick="toggleWifiRadioNow(false)">خاموش فوری (حداقل برق)</button>

@@ -55,6 +55,7 @@ let mqttPinVerified = false;
 let mqttDevLoadedOnce = false;
 let mqttWifiBank = [];
 const mqttPendingAcks = new Map();
+const mqttRpcChunks = new Map();
 
 const DEFAULT_MQTT_HOST = 'mqtt.mqttcloud.ir';
 const DEFAULT_MQTT_PORT = 1883;
@@ -371,7 +372,7 @@ function parseJsonSafe(raw) {
   try { return JSON.parse(raw); } catch { return {}; }
 }
 
-function mqttSendCmd(payload) {
+function mqttSendCmd(payload, timeoutMs = 14000) {
   return new Promise((resolve) => {
     if (!mqttClient || !mqttClient.connected) {
       resolve({ ok: false, message: 'اتصال اینترنتی با کارگزار MQTT برقرار نیست.' });
@@ -383,19 +384,64 @@ function mqttSendCmd(payload) {
     const pkt = Object.assign({ bid: mqttBootId, seq, pin: mqttPin || '' }, payload);
 
     const timer = setTimeout(() => {
+      mqttRpcChunks.delete(seq);
       if (mqttPendingAcks.has(seq)) {
         mqttPendingAcks.delete(seq);
         resolve({ ok: false, message: 'پاسخی از دستگاه دریافت نشد؛ آنلاین بودن اینترنت سالن را بررسی کنید.' });
       }
-    }, 14000);
+    }, timeoutMs);
     mqttPendingAcks.set(seq, { resolve, timer });
 
     if (!mqttClient.publish('cmd', pkt)) {
       clearTimeout(timer);
+      mqttRpcChunks.delete(seq);
       mqttPendingAcks.delete(seq);
       resolve({ ok: false, message: 'ارسال فرمان از طریق اینترنت ناموفق بود.' });
     }
   });
+}
+
+function splitUtf8SafeChunks(str, maxChars = 420) {
+  const out = [];
+  let i = 0;
+  while (i < str.length) {
+    let end = Math.min(str.length, i + maxChars);
+    if (end < str.length && end > i) {
+      const code = str.charCodeAt(end - 1);
+      if (code >= 0xD800 && code <= 0xDBFF) end--;
+    }
+    if (end <= i) end = Math.min(str.length, i + 1);
+    out.push(str.slice(i, end));
+    i = end;
+  }
+  return out;
+}
+
+async function mqttSendRpc(pathOnly, qsStr = '', bodyObj = null, timeoutMs = 16000) {
+  const bodyStr = (bodyObj && typeof bodyObj === 'object' && Object.keys(bodyObj).length > 0)
+    ? JSON.stringify(bodyObj)
+    : (typeof bodyObj === 'string' ? bodyObj : '');
+
+  if (bodyStr.length <= 700) {
+    return mqttSendCmd({ op: 'rpc', path: pathOnly, q: qsStr || '', body: bodyStr }, timeoutMs);
+  }
+
+  const chunks = splitUtf8SafeChunks(bodyStr, 420);
+  const upId = ((Date.now() & 0xFFFFFF) >>> 0) || 1;
+  let lastRes = { ok: false, message: 'خطا در ارسال قطعات اطلاعات.' };
+  for (let i = 0; i < chunks.length; i++) {
+    lastRes = await mqttSendCmd({
+      op: 'rpc_up',
+      upId,
+      p: i,
+      n: chunks.length,
+      path: pathOnly,
+      q: qsStr || '',
+      d: chunks[i]
+    }, timeoutMs);
+    if (!lastRes || !lastRes.ok) return lastRes;
+  }
+  return lastRes;
 }
 
 function sendMqttControlMsg(op, extra = {}) {
@@ -408,8 +454,10 @@ function sendMqttControlMsg(op, extra = {}) {
 async function apiCallViaMqtt(url, opts = {}) {
   const parts = String(url || '').split('?');
   const pathOnly = parts[0];
-  const qs = new URLSearchParams(parts[1] || '');
+  const qsStr = parts[1] || '';
+  const qs = new URLSearchParams(qsStr);
   const body = parseJsonSafe(opts.body);
+  const tMs = opts.timeoutMs || 16000;
 
   if (pathOnly === '/api/cmd/relay') return mqttSendCmd(Object.assign({ op: 'relay' }, body));
   if (pathOnly === '/api/cmd/servo') return mqttSendCmd(Object.assign({ op: 'servo' }, body));
@@ -418,36 +466,11 @@ async function apiCallViaMqtt(url, opts = {}) {
   if (pathOnly === '/api/cmd/rescan') return mqttSendCmd({ op: 'rescan' });
   if (pathOnly === '/api/cmd/config') return mqttSendCmd({ op: 'config', patch: body });
   if (pathOnly === '/api/cmd/reset') return mqttSendCmd({ op: 'reset' });
-  if (pathOnly === '/api/cmd/device') {
-    if (body.setWifi || body.setHotspot) {
-      return { ok: false, message: 'تغییر وای‌فای و هات‌اسپات برای جلوگیری از قطع اینترنت سالن فقط در اتصال مستقیم محلی فعال است.' };
-    }
-    return mqttSendCmd({ op: 'dev_cfg', patch: body });
-  }
-  if (pathOnly === '/api/cmd/mqtt') {
-    return { ok: false, message: 'تغییر تنظیمات کارگزار/کلید MQTT برای جلوگیری از قطع ارتباط فقط در اتصال مستقیم محلی مجاز است.' };
-  }
   if (pathOnly === '/api/cmd/aux') return mqttSendCmd({ op: 'aux_cfg', patch: body });
   if (pathOnly === '/api/rtc/set') return mqttSendCmd(Object.assign({ op: 'rtc_set' }, body));
   if (pathOnly === '/api/cmd/buzzer') return mqttSendCmd({ op: 'buzzer' });
   if (pathOnly === '/api/sms/test') return mqttSendCmd(Object.assign({ op: 'sms_test' }, body));
   if (pathOnly === '/api/sms/ussd') return mqttSendCmd(Object.assign({ op: 'ussd' }, body));
-  if (pathOnly === '/api/wifi/bank') {
-    return {
-      ok: true,
-      activeSsid: (latestStatus && latestStatus.deviceConfig && latestStatus.deviceConfig.wifiSsid) || '',
-      staConnected: true,
-      ip: (latestStatus && latestStatus.ipAddress) || '',
-      networks: mqttWifiBank || []
-    };
-  }
-  if (pathOnly === '/api/programs') {
-    return {
-      ok: true,
-      activeFileId: (latestStatus && latestStatus.activeProgramFileId) || '',
-      programs: mqttCachedCfg.progs || []
-    };
-  }
   if (pathOnly === '/api/programs/run') return mqttSendCmd({ op: 'prog_run', fileId: body.fileId || '' });
   if (pathOnly === '/api/programs/clear') return mqttSendCmd({ op: 'prog_clear' });
   if (pathOnly === '/api/stats') {
@@ -457,7 +480,7 @@ async function apiCallViaMqtt(url, opts = {}) {
       if (mqttClient && mqttClient.connected && Object.keys(mqttCachedStats).length === 0) {
         sendMqttControlMsg('req_stats');
       }
-      return { ok: true, days: Number(dKey), valid: false };
+      return mqttSendRpc(pathOnly, qsStr, null, tMs);
     }
     return {
       ok: true,
@@ -478,6 +501,10 @@ async function apiCallViaMqtt(url, opts = {}) {
     };
   }
   if (pathOnly === '/api/logs') {
+    const useSd = (qs.get('sd') === '1' || !!qs.get('from') || !!qs.get('to'));
+    if (useSd) {
+      return mqttSendRpc(pathOnly, qsStr, null, tMs);
+    }
     return mqttSendCmd({
       op: 'req_logs',
       cat: qs.has('cat') ? parseInt(qs.get('cat'), 10) : -1,
@@ -486,10 +513,8 @@ async function apiCallViaMqtt(url, opts = {}) {
       to: qs.get('to') || ''
     });
   }
-  if (pathOnly === '/api/cycles' || pathOnly === '/api/sms/inbox') {
-    return { ok: false, cycles: [], items: [], message: 'فایل‌های تاریخچه روی کارت SD در اتصال مستقیم محلی قابل مشاهده هستند.' };
-  }
-  return { ok: false, message: 'این بخش (مانند بک‌آپ یا تنظیمات وای‌فای) فقط در اتصال مستقیم (شبکه سالن) فعال است.' };
+  // تمامی امکانات مدیریتی، وای‌فای، دوره‌ها، برنامه‌ها، مالی، یادداشت، صندوق پیامک و پشتیبان از طریق پل امن RPC
+  return mqttSendRpc(pathOnly, qsStr, (opts.method === 'POST' || Object.keys(body).length > 0) ? body : null, tMs);
 }
 
 async function apiCall(url, opts = {}) {
@@ -888,6 +913,40 @@ function startMqttTransport(prof) {
         clearTimeout(p.timer);
         mqttPendingAcks.delete(rq);
         p.resolve({ ok: true });
+      }
+    } else if (topic.endsWith('/rpc')) {
+      const rq = Number(obj.reqSeq || 0);
+      if (!rq || !mqttPendingAcks.has(rq)) return;
+      const p = mqttPendingAcks.get(rq);
+      const part = Number(obj.p || 0);
+      const total = Math.max(1, Number(obj.n || 1));
+      const chunk = (obj.d !== undefined) ? String(obj.d) : '';
+      let st = mqttRpcChunks.get(rq);
+      if (!st || st.total !== total) {
+        st = { parts: new Array(total), received: 0, total };
+        mqttRpcChunks.set(rq, st);
+      }
+      if (part >= 0 && part < total && st.parts[part] === undefined) {
+        st.parts[part] = chunk;
+        st.received++;
+      }
+      clearTimeout(p.timer);
+      if (st.received >= st.total) {
+        mqttRpcChunks.delete(rq);
+        mqttPendingAcks.delete(rq);
+        try {
+          p.resolve(JSON.parse(st.parts.join('')));
+        } catch {
+          p.resolve({ ok: false, message: 'پاسخ دریافتی از دستگاه کامل نیست.' });
+        }
+      } else {
+        p.timer = setTimeout(() => {
+          mqttRpcChunks.delete(rq);
+          if (mqttPendingAcks.has(rq)) {
+            mqttPendingAcks.delete(rq);
+            p.resolve({ ok: false, message: 'دریافت بقیه قطعات پاسخ با تاخیر مواجه شد.' });
+          }
+        }, 14000);
       }
     } else if (topic.endsWith('/logs')) {
       const rq = Number(obj.reqSeq || 0);
@@ -2864,9 +2923,36 @@ function fileLabelFa(fn) {
   return 'لاگ جزئیات روزانه تاریخ ' + faNum(fn.replace('.csv', '').replaceAll('-', '/'));
 }
 
-function downloadCycleCsv(cycleId, fn) {
+async function downloadCycleCsv(cycleId, fn) {
   if (connMode === 'mqtt') {
-    return showToast('دانلود فایل‌های اکسل فقط در اتصال مستقیم محلی (وای‌فای سالن) ممکن است.', 'err');
+    showToast('در حال دریافت فایل از کارت SD روی اینترنت...', 'ok');
+    try {
+      let off = 0, eof = false, total = 0;
+      const parts = [];
+      for (let guard = 0; guard < 250 && !eof; guard++) {
+        const res = await apiCall(`/api/cycles/sd_chunk?id=${encodeURIComponent(cycleId)}&file=${encodeURIComponent(fn)}&off=${off}`, { timeoutMs: 14000 });
+        if (!res || !res.ok) {
+          return showToast((res && res.message) || 'خطا در دریافت فایل از SD', 'err');
+        }
+        parts.push(res.data || '');
+        total = Number(res.total || 0);
+        off = Number(res.next || off);
+        eof = !!res.eof || off >= total || (res.data || '').length === 0;
+      }
+      const blob = new Blob(['\uFEFF', ...parts], { type: 'text/csv;charset=utf-8' });
+      const bUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = bUrl;
+      a.download = `${cycleId.replaceAll('/', '-')}_${fn}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(bUrl), 1500);
+      showToast('فایل اکسل دوره با موفقیت دانلود شد.', 'ok');
+    } catch (e) {
+      showToast((e && e.message) || 'خطا در دانلود فایل اکسل', 'err');
+    }
+    return;
   }
   let url = resolveDirectUrl(`/api/cycles/download?id=${encodeURIComponent(cycleId)}&file=${encodeURIComponent(fn)}`);
   if (authToken) url += '&token=' + encodeURIComponent(authToken);
@@ -2977,7 +3063,7 @@ function toggleSetAcc(id) {
   const opened = el.classList.toggle('open');
   if (!opened) return;
   if (id === 'acc-evlog') loadEventLogs();
-  if (id === 'acc-sim' && connMode === 'direct') loadSmsInboxThreads();
+  if (id === 'acc-sim') loadSmsInboxThreads();
   if (id === 'acc-wifi') loadWifiBank();
   if (connMode === 'mqtt' && id !== 'acc-evlog') loadDevConfigRemote(id === 'acc-wifi');
 }
@@ -2989,7 +3075,7 @@ function toggleWifiSubAcc(id) {
   document.querySelectorAll('#acc-wifi .sub-acc').forEach(node => node.classList.remove('open'));
   if (!willOpen) return;
   el.classList.add('open');
-  if (id === 'subacc-modem' && connMode === 'direct') loadWifiBank();
+  if (id === 'subacc-modem') loadWifiBank();
 }
 
 function jalaliMonthDays(jy, jm) {
@@ -3267,10 +3353,6 @@ function syncSettingsInputs(st) {
   document.getElementById('setRelMinOff').value = dc.relayMinOffTimeSec;
 
   // وای‌فای و هات‌اسپات و اینترنت MQTT
-  const isMqtt = (connMode === 'mqtt');
-  const noteEl = document.getElementById('wifiRemoteOnlyNote');
-  if (noteEl) noteEl.classList.toggle('hidden', !isMqtt);
-  document.querySelectorAll('.wifi-direct-only').forEach(el => el.classList.toggle('hidden', isMqtt));
   renderAppConnPrefBar();
   renderConnectedModemBox(st);
   const dirEl = document.getElementById('setDirectUrl');
@@ -3284,8 +3366,9 @@ function syncSettingsInputs(st) {
   document.getElementById('setWifiAutoOff').value = String(dc.wifiAutoOffMin || 0);
   document.getElementById('setApSsid').value = dc.apSsid || 'Mushroom_Hall_Ctrl';
   document.getElementById('setWifiSsid').value = dc.wifiSsid || '';
-  renderWifiBankList(mqttWifiBank, dc.wifiSsid || '');
-  if (!isMqtt && document.getElementById('acc-wifi') && document.getElementById('acc-wifi').classList.contains('open')) {
+  const activeModemSsid = st.staSsid || (st.wifiStaConnected ? (dc.wifiSsid || '') : '');
+  renderWifiBankList(mqttWifiBank, activeModemSsid);
+  if (document.getElementById('acc-wifi') && document.getElementById('acc-wifi').classList.contains('open')) {
     loadWifiBank();
   }
   const mq = st.mqtt || {};
@@ -3549,6 +3632,11 @@ async function saveWifiModeSettings() {
   try {
     const nm = parseInt(document.getElementById('setWifiNetMode').value, 10);
     const apIdle = parseInt(document.getElementById('setApIdleOff').value, 10);
+    if (connMode === 'mqtt' && (nm === 1 || nm === 3)) {
+      if (!confirm('تغییر به حالت هات‌اسپات یا خاموش، اتصال مودم و ارتباط اینترنتی فعلی برد را قطع می‌کند. ادامه می‌دهید؟')) {
+        return;
+      }
+    }
     const res = await apiCall('/api/cmd/device', {
       method: 'POST',
       body: {
@@ -3565,6 +3653,11 @@ async function saveWifiModeSettings() {
 }
 
 async function toggleWifiRadioNow(enable) {
+  if (connMode === 'mqtt' && !enable) {
+    if (!confirm('خاموش کردن وای‌فای از راه دور باعث قطع کامل ارتباط اینترنتی دستگاه می‌شود و روشن کردن مجدد آن فقط از روی دکمه‌های پنل برد امکان‌پذیر است. ادامه می‌دهید؟')) {
+      return;
+    }
+  }
   try {
     const res = await apiCall('/api/cmd/wifi', { method: 'POST', body: { enable: !!enable } });
     showToast(res.message || 'وضعیت رادیوی بی‌سیم تغییر کرد.');
@@ -3586,6 +3679,7 @@ async function saveHotspotSettings() {
     showToast(res.message || 'تنظیمات هات‌اسپات ذخیره شد.', res.ok ? 'ok' : 'err');
     if (res.ok) document.getElementById('setApPass').value = '';
     refreshStatus(false);
+    if (connMode === 'mqtt') loadDevConfigRemote(true);
   } catch {}
 }
 
@@ -3593,9 +3687,6 @@ let _wifiScanTimer = null;
 let _wifiTestTimer = null;
 
 async function scanWifiNetworks() {
-  if (connMode === 'mqtt') {
-    return showToast('جست‌وجوی وای‌فای فقط در اتصال مستقیم روی شبکه سالن فعال است.', 'err');
-  }
   const btn = document.getElementById('btnScanWifi');
   const box = document.getElementById('wifiScanResults');
   if (btn) { btn.disabled = true; btn.textContent = 'در حال جست‌وجوی شبکه‌های اطراف...'; }
@@ -3615,7 +3706,7 @@ async function pollWifiScanResults(attempt) {
   try {
     const res = await apiCall('/api/wifi/scan');
     if (res && res.scanning && attempt < 15) {
-      _wifiScanTimer = setTimeout(() => pollWifiScanResults(attempt + 1), 750);
+      _wifiScanTimer = setTimeout(() => pollWifiScanResults(attempt + 1), 850);
       return;
     }
     if (btn) { btn.disabled = false; btn.textContent = 'جست‌وجوی مجدد شبکه‌های اطراف (2.4GHz)'; }
@@ -3661,7 +3752,6 @@ function selectScannedWifi(ssid) {
 }
 
 async function testAndConnectWifi() {
-  if (connMode === 'mqtt') return showToast('تست وای‌فای فقط در اتصال مستقیم فعال است.', 'err');
   const ssid = document.getElementById('setWifiSsid').value.trim();
   const pass = document.getElementById('setWifiPass').value;
   if (!ssid) return showToast('نام شبکه وای‌فای را از لیست انتخاب یا وارد کنید.', 'err');
@@ -3671,7 +3761,8 @@ async function testAndConnectWifi() {
   if (btn) btn.disabled = true;
   if (stEl) {
     stEl.className = 'info-note mt-8';
-    stEl.textContent = `در حال تست اتصال به «${ssid}» و بررسی صحت رمز عبور... (لطفاً صبر کنید)`;
+    stEl.textContent = `در حال تست اتصال به «${ssid}» و بررسی صحت رمز عبور...` +
+      (connMode === 'mqtt' ? ' (ممکن است ارتباط اینترنتی چند ثانیه قطع و دوباره برقرار شود)' : ' (لطفاً صبر کنید)');
   }
   if (_wifiTestTimer) { clearTimeout(_wifiTestTimer); _wifiTestTimer = null; }
   try {
@@ -3690,10 +3781,16 @@ async function testAndConnectWifi() {
 async function pollWifiTestStatus(attempt) {
   const stEl = document.getElementById('wifiTestStatus');
   const btn = document.getElementById('btnTestWifi');
+  const isMqtt = (connMode === 'mqtt');
+  const maxTry = isMqtt ? 36 : 24;
+  if (isMqtt && attempt < maxTry && (!mqttClient || !mqttClient.connected || !isConnectedNow)) {
+    _wifiTestTimer = setTimeout(() => pollWifiTestStatus(attempt + 1), 1100);
+    return;
+  }
   try {
-    const res = await apiCall('/api/wifi/test_status');
-    if (res && !res.done && attempt < 24) {
-      _wifiTestTimer = setTimeout(() => pollWifiTestStatus(attempt + 1), 700);
+    const res = await apiCall('/api/wifi/test_status', { timeoutMs: isMqtt ? 6000 : 3000 });
+    if (res && !res.done && attempt < maxTry) {
+      _wifiTestTimer = setTimeout(() => pollWifiTestStatus(attempt + 1), isMqtt ? 1100 : 700);
       return;
     }
     if (btn) btn.disabled = false;
@@ -3706,16 +3803,24 @@ async function pollWifiTestStatus(attempt) {
       showToast('وای‌فای تایید و در بانک ذخیره شد!', 'ok');
       loadWifiBank();
       refreshStatus(false);
+      if (isMqtt) loadDevConfigRemote(true);
+    } else if (res && res.done) {
+      if (stEl) {
+        stEl.className = 'info-note err mt-8';
+        stEl.textContent = res.message || 'اتصال ناموفق بود؛ رمز عبور را بررسی کنید.';
+      }
+      showToast(res.message || 'خطا در اتصال وای‌فای', 'err');
+    } else if (attempt < maxTry) {
+      _wifiTestTimer = setTimeout(() => pollWifiTestStatus(attempt + 1), isMqtt ? 1100 : 900);
     } else {
       if (stEl) {
         stEl.className = 'info-note err mt-8';
-        stEl.textContent = (res && res.message) || 'اتصال ناموفق بود؛ رمز عبور را بررسی کنید.';
+        stEl.textContent = 'پاسخ نهایی تست وای‌فای دریافت نشد؛ وضعیت شبکه را بررسی کنید.';
       }
-      showToast((res && res.message) || 'خطا در اتصال وای‌فای', 'err');
     }
   } catch {
-    if (attempt < 24) {
-      _wifiTestTimer = setTimeout(() => pollWifiTestStatus(attempt + 1), 900);
+    if (attempt < maxTry) {
+      _wifiTestTimer = setTimeout(() => pollWifiTestStatus(attempt + 1), 1100);
     } else if (btn) {
       btn.disabled = false;
     }
@@ -3726,6 +3831,7 @@ async function loadWifiBank() {
   try {
     const res = await apiCall('/api/wifi/bank');
     if (res && res.ok && Array.isArray(res.networks)) {
+      mqttWifiBank = res.networks;
       renderWifiBankList(res.networks, res.staConnected ? res.activeSsid : '');
     }
   } catch {}
@@ -3745,7 +3851,6 @@ function renderWifiBankList(nets, activeSsid) {
     box.innerHTML = '<div class="muted">هنوز شبکه‌ای ذخیره نشده؛ با دکمه جست‌وجوی بالا یک مودم یا هات‌اسپات اضافه کنید.</div>';
     return;
   }
-  const canEdit = (connMode !== 'mqtt');
   box.innerHTML = list.map(item => {
     const isAct = !!item.active || (activeSsid && item.ssid === activeSsid);
     const sEsc = escHtml(item.ssid).replace(/'/g, '&#39;');
@@ -3755,11 +3860,10 @@ function renderWifiBankList(nets, activeSsid) {
           <span class="wifi-ssid" dir="ltr">${escHtml(item.ssid)}</span>
           ${isAct ? '<span class="wifi-tier live">متصل</span>' : ''}
         </div>
-        ${canEdit ? `
         <div class="row-compact">
           <button type="button" class="btn outline sm" onclick="useSavedWifi('${sEsc}')">اتصال</button>
           <button type="button" class="btn danger-outline sm" onclick="forgetSavedWifi('${sEsc}')">حذف</button>
-        </div>` : ''}
+        </div>
       </div>
     `;
   }).join('');
@@ -3836,10 +3940,20 @@ function readMqttFormValues() {
 
 async function saveMqttSettings() {
   const f = readMqttFormValues();
-  if (connMode === 'mqtt' && !f.enabled) {
-    if (!confirm('خاموش کردن اینترنت MQTT از راه دور، ارتباط اینترنتی فعلی را قطع می‌کند و روشن کردن مجدد آن فقط در سالن ممکن خواهد بود. ادامه می‌دهید؟')) {
-      return;
-    }
+  const oldProf = loadMqttProfile() || {};
+  const critChanged = (!f.enabled) ||
+    (oldProf.brokerHost && f.brokerHost !== oldProf.brokerHost) ||
+    (oldProf.brokerPort && Number(f.brokerPort) !== Number(oldProf.brokerPort)) ||
+    (oldProf.username !== undefined && f.username !== oldProf.username) ||
+    (f.password.length > 0) ||
+    (oldProf.deviceId && f.deviceId !== oldProf.deviceId) ||
+    (oldProf.aesKeyHex && f.aesKeyHex !== oldProf.aesKeyHex) ||
+    (normalizeTopicPrefixJs(oldProf.topicPrefix || '') !== f.topicPrefix);
+  if (connMode === 'mqtt' && critChanged) {
+    const msg = !f.enabled
+      ? 'خاموش کردن اینترنت MQTT از راه دور، ارتباط اینترنتی فعلی را قطع می‌کند و روشن کردن مجدد آن فقط در سالن ممکن خواهد بود. ادامه می‌دهید؟'
+      : 'تغییر مشخصات کارگزار، رمز یا کلید MQTT باعث قطع موقت و اتصال مجدد با تنظیمات جدید می‌شود. ادامه می‌دهید؟';
+    if (!confirm(msg)) return;
   }
   if (!f.deviceId || !/^[A-Za-z0-9_-]{3,23}$/.test(f.deviceId)) {
     return showToast('شناسه دستگاه باید فقط شامل حروف انگلیسی، عدد یا _ و حداقل ۳ کاراکتر باشد.', 'err');
@@ -3869,33 +3983,59 @@ async function saveMqttSettings() {
   }
   try {
     const res = await apiCall('/api/cmd/mqtt', { method: 'POST', body });
-    if (res.ok) {
+    if (res && res.ok) {
+      const mRes = res.mqtt || {};
       const existing = loadMqttProfile() || {};
-      saveMqttProfileLocal({
-        wsUrl: f.wsUrl,
-        brokerHost: f.brokerHost,
-        brokerPort: f.brokerPort,
-        username: f.username,
+      const nextProf = {
+        wsUrl: mRes.wsUrl || f.wsUrl,
+        brokerHost: mRes.brokerHost || f.brokerHost,
+        brokerPort: mRes.brokerPort || f.brokerPort,
+        username: (mRes.username !== undefined) ? mRes.username : f.username,
         password: f.password.length > 0 ? f.password : (existing.password || ''),
-        deviceId: f.deviceId,
-        aesKeyHex: f.aesKeyHex,
-        topicPrefix: f.topicPrefix,
-        webClientId: f.webClientId,
-        pwaBaseUrl: f.pwaBaseUrl
-      });
+        deviceId: mRes.deviceId || f.deviceId,
+        aesKeyHex: mRes.aesKeyHex || f.aesKeyHex,
+        topicPrefix: (mRes.topicPrefix !== undefined) ? mRes.topicPrefix : f.topicPrefix,
+        webClientId: (mRes.webClientId !== undefined) ? mRes.webClientId : f.webClientId,
+        pwaBaseUrl: mRes.pwaBaseUrl || f.pwaBaseUrl
+      };
+      saveMqttProfileLocal(nextProf);
       document.getElementById('setMqttPass').value = '';
+      if (connMode === 'mqtt' && f.enabled && critChanged) {
+        setTimeout(() => startMqttTransport(nextProf), 1300);
+      }
     }
-    showToast(res.message || 'تنظیمات اینترنت MQTT ذخیره شد.', res.ok ? 'ok' : 'err');
+    showToast((res && res.message) || 'تنظیمات اینترنت MQTT ذخیره شد.', (res && res.ok) ? 'ok' : 'err');
     refreshStatus(false);
   } catch {}
 }
 
 async function regenMqttKey() {
+  if (connMode === 'mqtt') {
+    if (!confirm('تولید کلید امن جدید باعث قطع موقت نشست و تغییر کلید رمزنگاری می‌شود؛ کلید جدید به‌صورت خودکار در این مرورگر ذخیره خواهد شد، اما برای گوشی‌های دیگر باید QR/لینک جدید بفرستید. ادامه می‌دهید؟')) {
+      return;
+    }
+  }
   try {
     const res = await apiCall('/api/cmd/mqtt', { method: 'POST', body: { regenerateKey: true } });
-    showToast(res.ok ? 'کلید امن جدید تولید و ذخیره شد؛ کد اتصال PWA را مجدد کپی کنید.' : (res.message || 'خطا در تولید کلید'), res.ok ? 'ok' : 'err');
-    if (res.ok) {
+    if (res && res.ok) {
+      const mRes = res.mqtt || {};
+      if (mRes.aesKeyHex) {
+        const keyEl = document.getElementById('setMqttKeyHex');
+        if (keyEl) keyEl.value = mRes.aesKeyHex;
+        const curProf = loadMqttProfile();
+        if (curProf) {
+          curProf.aesKeyHex = mRes.aesKeyHex;
+          saveMqttProfileLocal(curProf);
+          if (connMode === 'mqtt') {
+            setTimeout(() => startMqttTransport(curProf), 1300);
+          }
+        }
+      }
+      showToast('کلید امن جدید تولید و ذخیره شد؛ کد اتصال PWA را مجدد کپی کنید.', 'ok');
       await refreshStatus(true);
+      if (connMode === 'mqtt') loadDevConfigRemote(true);
+    } else {
+      showToast((res && res.message) || 'خطا در تولید کلید', 'err');
     }
   } catch {}
 }
@@ -4307,15 +4447,22 @@ function clearAllSmsInbox() {
 }
 
 async function backupDownloadPhone() {
-  if (connMode === 'mqtt') {
-    return showToast('دانلود فایل پشتیبان فقط در اتصال مستقیم محلی امکان‌پذیر است.', 'err');
-  }
   try {
-    const headers = {};
-    if (authToken) headers['X-Auth-Token'] = authToken;
-    const resp = await fetch(resolveDirectUrl('/api/backup/export?download=1'), { headers });
-    if (!resp.ok) throw new Error('خطا در دریافت فایل پشتیبان');
-    const blob = await resp.blob();
+    let blob = null;
+    if (connMode === 'mqtt') {
+      showToast('در حال دریافت فایل پشتیبان از دستگاه...', 'ok');
+      const res = await apiCall('/api/backup/export?download=1', { timeoutMs: 18000 });
+      if (!res || res.ok === false || !res.backupVersion) {
+        throw new Error((res && res.message) || 'خطا در دریافت فایل پشتیبان');
+      }
+      blob = new Blob([JSON.stringify(res, null, 2)], { type: 'application/json;charset=utf-8' });
+    } else {
+      const headers = {};
+      if (authToken) headers['X-Auth-Token'] = authToken;
+      const resp = await fetch(resolveDirectUrl('/api/backup/export?download=1'), { headers });
+      if (!resp.ok) throw new Error('خطا در دریافت فایل پشتیبان');
+      blob = await resp.blob();
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
