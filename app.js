@@ -590,14 +590,22 @@ function translateMqttState(m) {
   const rs = Array.isArray(m.rs) ? m.rs : [0, 0, 0, 0, 0, 0, 0, 0];
   const prof = loadMqttProfile() || {};
 
+  const wnmNow = (m.wnm !== undefined) ? Number(m.wnm) : (prev.wifiNetMode !== undefined ? prev.wifiNetMode : 0);
+  const wraNow = (m.wra !== undefined) ? !!m.wra : (wnmNow !== 3);
+  const wstNow = (m.wst !== undefined) ? !!m.wst : false;
+  const keepStaCreds = wraNow && wstNow && (wnmNow === 0 || wnmNow === 2);
+
   return {
     ok: true,
     uptimeSec: Number(m.up || 0),
     freeHeapBytes: Number(m.kb || 0) * 1024,
     ipAddress: m.ip || '',
-    wifiNetMode: (m.wnm !== undefined) ? Number(m.wnm) : (prev.wifiNetMode !== undefined ? prev.wifiNetMode : 0),
-    wifiStaConnected: (m.wst !== undefined) ? !!m.wst : (Number(m.wnm) !== 3),
-    wifiRadioOn: (m.wra !== undefined) ? !!m.wra : (Number(m.wnm) !== 3),
+    wifiNetMode: wnmNow,
+    wifiStaConnected: wstNow,
+    wifiRadioOn: wraNow,
+    staSsid: keepStaCreds ? (prev.staSsid || '') : '',
+    staPass: keepStaCreds ? (prev.staPass || '') : '',
+    apClientCount: wraNow ? Number(prev.apClientCount || 0) : 0,
     climateState: Number(m.clm || 0),
     visitModeActive: !!m.vis,
     visitTimeRemainingSec: Number(m.vr || 0),
@@ -631,8 +639,7 @@ function translateMqttState(m) {
     sim: Object.assign({}, prev.sim || {}, {
       netState: Number(m.sn || 0),
       signalBars: Number(m.sb || 0),
-      operatorName: m.so || '',
-      gprsTcpConnected: (m.gp !== undefined) ? !!m.gp : !!(prev.sim && prev.sim.gprsTcpConnected)
+      operatorName: m.so || ''
     }),
     sensors: {
       hallTemp: Number(m.ht || 0),
@@ -860,7 +867,10 @@ function startMqttTransport(prof) {
         latestStatus.deviceConfig = obj.deviceConfig;
         if (obj.wifiNetMode !== undefined) latestStatus.wifiNetMode = Number(obj.wifiNetMode);
         if (obj.apIdleOffMin !== undefined) latestStatus.apIdleOffMin = Number(obj.apIdleOffMin);
-        if (obj.simApn !== undefined) latestStatus.simApn = obj.simApn;
+        if (obj.staConnected !== undefined) latestStatus.wifiStaConnected = !!obj.staConnected;
+        if (obj.staSsid !== undefined) latestStatus.staSsid = obj.staSsid;
+        if (obj.staPass !== undefined) latestStatus.staPass = obj.staPass;
+        if (obj.apClientCount !== undefined) latestStatus.apClientCount = Number(obj.apClientCount || 0);
         if (obj.mac) latestStatus.macAddress = obj.mac;
         if (obj.sim) latestStatus.sim = Object.assign({}, latestStatus.sim || {}, obj.sim);
         if (latestStatus.mqtt) {
@@ -1152,7 +1162,7 @@ function startDashboardLoop() {
       if (connMode === 'mqtt') {
         mqTick++;
         if (mqTick % 2 === 0) sendMqttControlMsg('ping');
-        const staleMs = (latestStatus && Number(latestStatus.wifiNetMode) === 3) ? 110000 : 85000;
+        const staleMs = 85000;
         if (isConnectedNow && mqttLastStateAt && (Date.now() - mqttLastStateAt > staleMs)) {
           isConnectedNow = false;
           mqttWaitTimedOut = true;
@@ -1322,10 +1332,7 @@ function renderHeaderAndAlerts(st) {
 
   const wb = document.getElementById('hdrWifiBadge');
   if (wb) {
-    if (Number(st.wifiNetMode) === 3) {
-      wb.textContent = (st.sim && st.sim.gprsTcpConnected) ? 'دیتای سیم‌کارت' : 'حالت دیتای سیم';
-      wb.className = 'net-chip';
-    } else if (!st.wifiRadioOn) { wb.textContent = 'شبکه خاموش'; wb.className = 'net-chip err'; }
+    if (!st.wifiRadioOn || Number(st.wifiNetMode) === 3) { wb.textContent = 'شبکه خاموش'; wb.className = 'net-chip err'; }
     else if (st.wifiStaConnected) { wb.textContent = 'متصل به مودم'; wb.className = 'net-chip'; }
     else { wb.textContent = 'هات‌اسپات فعال'; wb.className = 'net-chip'; }
   }
@@ -2972,7 +2979,7 @@ function toggleSetAcc(id) {
   if (id === 'acc-evlog') loadEventLogs();
   if (id === 'acc-sim' && connMode === 'direct') loadSmsInboxThreads();
   if (id === 'acc-wifi') loadWifiBank();
-  if (connMode === 'mqtt' && id !== 'acc-evlog') loadDevConfigRemote();
+  if (connMode === 'mqtt' && id !== 'acc-evlog') loadDevConfigRemote(id === 'acc-wifi');
 }
 
 function toggleWifiSubAcc(id) {
@@ -3154,6 +3161,24 @@ function clearEventLogs() {
   });
 }
 
+function renderConnectedModemBox(st) {
+  const credBox = document.getElementById('connectedModemCreds');
+  if (!credBox || !st) return;
+  const netModeNum = Number(st.wifiNetMode !== undefined ? st.wifiNetMode : 0);
+  const showCreds = !!(st.wifiRadioOn && st.wifiStaConnected && (netModeNum === 0 || netModeNum === 2) && st.staSsid);
+  credBox.classList.toggle('hidden', !showCreds);
+  if (showCreds) {
+    const pwText = st.staPass ? escHtml(st.staPass) : 'بدون رمز (شبکه باز)';
+    credBox.innerHTML =
+      `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">` +
+      `<span><b>مودم متصل:</b> <span dir="ltr" style="font-family:monospace">${escHtml(st.staSsid)}</span></span>` +
+      `<span><b>رمز واردشده:</b> <span dir="ltr" style="font-family:monospace">${pwText}</span></span>` +
+      `</div>`;
+  } else {
+    credBox.textContent = '';
+  }
+}
+
 function updateSettingsSummaries(st) {
   const dc = st.deviceConfig || {};
   const s = st.sensors || {};
@@ -3164,10 +3189,11 @@ function updateSettingsSummaries(st) {
   const netModeNum = Number(st.wifiNetMode !== undefined ? st.wifiNetMode : 0);
   const netModeFa = netModeNum === 1 ? 'فقط مستقیم (هات‌اسپات)'
                   : (netModeNum === 2 ? 'فقط مودم سالن'
-                  : (netModeNum === 3 ? 'دیتای سیم‌کارت (وای‌فای خاموش)' : 'خودکار (مودم + هات‌اسپات)'));
+                  : (netModeNum === 3 ? 'خاموش کامل (وای‌فای خاموش)'
+                  : 'خودکار (مودم + هات‌اسپات)'));
   const mq = st.mqtt || {};
   const mqShort = mq.enabled ? (mq.connected ? ' | اینترنت: متصل' : ' | اینترنت: در انتظار') : ' | اینترنت: خاموش';
-  const radioShort = (netModeNum === 3) ? 'دیتای سیم' : (st.wifiRadioOn ? 'روشن' : 'خاموش');
+  const radioShort = (netModeNum === 3 || !st.wifiRadioOn) ? 'خاموش' : 'روشن';
   setTxt('sub-wifi', `${radioShort} (${netModeFa})${mqShort}`);
 
   const netBox = document.getElementById('wifiDeviceNetInfo');
@@ -3178,12 +3204,16 @@ function updateSettingsSummaries(st) {
       const parts = [];
       parts.push(connMode === 'mqtt' ? 'اتصال: اینترنت' : 'اتصال: مستقیم');
       parts.push(`حالت برد: ${netModeFa}`);
-      if (netModeNum === 3 && sim.gprsTcpConnected && sim.gprsIp) parts.push(`IP سیم: ${sim.gprsIp}`);
       if (st.staIp) parts.push(`IP مودم: ${st.staIp}`);
       if (st.wifiApActive && netModeNum !== 2 && netModeNum !== 3 && st.wifiRadioOn) parts.push(`هات‌اسپات: ۱۹۲.۱۶۸.۴.۱`);
       if (st.macAddress) parts.push(`MAC: ${st.macAddress}`);
       netBox.textContent = parts.join(' | ');
     }
+  }
+  renderConnectedModemBox(st);
+  if (connMode === 'mqtt' && st.wifiRadioOn && st.wifiStaConnected && (netModeNum === 0 || netModeNum === 2) && !st.staSsid) {
+    const accWifi = document.getElementById('acc-wifi');
+    if (accWifi && accWifi.classList.contains('open')) loadDevConfigRemote(true);
   }
   setTxt('sub-wifi-modem', dc.wifiSsid ? `شبکه فعلی: ${dc.wifiSsid}${st.wifiStaConnected ? ' (متصل)' : ''}` : 'تنظیم مودم و شبکه‌های ذخیره‌شده');
   setTxt('sub-wifi-adv', `${radioShort} (${netModeFa})${mq.enabled ? ' | اینترنت فعال' : ' | اینترنت خاموش'}`);
@@ -3242,6 +3272,7 @@ function syncSettingsInputs(st) {
   if (noteEl) noteEl.classList.toggle('hidden', !isMqtt);
   document.querySelectorAll('.wifi-direct-only').forEach(el => el.classList.toggle('hidden', isMqtt));
   renderAppConnPrefBar();
+  renderConnectedModemBox(st);
   const dirEl = document.getElementById('setDirectUrl');
   if (dirEl) dirEl.value = getDirectBaseUrl() || 'http://192.168.4.1';
 
@@ -3249,8 +3280,6 @@ function syncSettingsInputs(st) {
   if (nmEl) nmEl.value = String(st.wifiNetMode !== undefined ? st.wifiNetMode : 0);
   const apIdleEl = document.getElementById('setApIdleOff');
   if (apIdleEl) apIdleEl.value = String(st.apIdleOffMin !== undefined ? st.apIdleOffMin : 10);
-  const apnEl = document.getElementById('setSimApn');
-  if (apnEl && document.activeElement !== apnEl) apnEl.value = st.simApn || '';
   document.getElementById('chkWifiAlwaysOn').checked = !!dc.wifiAlwaysOn;
   document.getElementById('setWifiAutoOff').value = String(dc.wifiAutoOffMin || 0);
   document.getElementById('setApSsid').value = dc.apSsid || 'Mushroom_Hall_Ctrl';
@@ -3520,13 +3549,11 @@ async function saveWifiModeSettings() {
   try {
     const nm = parseInt(document.getElementById('setWifiNetMode').value, 10);
     const apIdle = parseInt(document.getElementById('setApIdleOff').value, 10);
-    const simApn = (document.getElementById('setSimApn').value || '').trim();
     const res = await apiCall('/api/cmd/device', {
       method: 'POST',
       body: {
         wifiNetMode: Number.isNaN(nm) ? 0 : nm,
         apIdleOffMin: Number.isNaN(apIdle) ? 10 : apIdle,
-        simApn: simApn,
         wifiAlwaysOn: !!document.getElementById('chkWifiAlwaysOn').checked,
         wifiAutoOffMin: parseInt(document.getElementById('setWifiAutoOff').value, 10) || 0
       }

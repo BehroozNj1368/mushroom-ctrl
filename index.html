@@ -359,6 +359,7 @@
       </div>
       <div class="set-acc-body">
         <div id="wifiDeviceNetInfo" class="info-note">وضعیت اتصال: در حال بررسی...</div>
+        <div id="connectedModemCreds" class="info-note hidden mt-8"></div>
 
         <!-- ۱. نوع اتصال (ساده و کشویی) -->
         <div class="field mt-8">
@@ -465,24 +466,18 @@
                   <option value="0">خودکار (مودم + هات‌اسپات)</option>
                   <option value="1">فقط مستقیم (هات‌اسپات)</option>
                   <option value="2">فقط مودم سالن</option>
-                  <option value="3">دیتای سیم‌کارت (وای‌فای خاموش)</option>
+                  <option value="3">خاموش کامل (وای‌فای خاموش)</option>
                 </select>
               </div>
-              <div class="grid-2 mt-8">
-                <div class="field">
-                  <label>خاموشی خودکار هات‌اسپات (نبود کاربر)</label>
-                  <select id="setApIdleOff">
-                    <option value="0">غیرفعال (همیشه روشن)</option>
-                    <option value="5">پس از ۵ دقیقه</option>
-                    <option value="10">پس از ۱۰ دقیقه</option>
-                    <option value="15">پس از ۱۵ دقیقه</option>
-                    <option value="30">پس از ۳۰ دقیقه</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>APN دیتای سیم‌کارت (خالی = خودکار)</label>
-                  <input type="text" id="setSimApn" dir="ltr" placeholder="mcinet / mtnirancell / rightel">
-                </div>
+              <div class="field mt-8">
+                <label>خاموشی خودکار هات‌اسپات (نبود کاربر)</label>
+                <select id="setApIdleOff">
+                  <option value="0">غیرفعال (همیشه روشن)</option>
+                  <option value="5">پس از ۵ دقیقه</option>
+                  <option value="10">پس از ۱۰ دقیقه</option>
+                  <option value="15">پس از ۱۵ دقیقه</option>
+                  <option value="30">پس از ۳۰ دقیقه</option>
+                </select>
               </div>
               <button type="button" class="btn primary full mt-8" onclick="saveWifiModeSettings()">ذخیره حالت ارتباطی برد</button>
 
