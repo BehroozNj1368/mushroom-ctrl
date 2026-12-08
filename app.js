@@ -417,31 +417,36 @@ function splitUtf8SafeChunks(str, maxChars = 420) {
   return out;
 }
 
-async function mqttSendRpc(pathOnly, qsStr = '', bodyObj = null, timeoutMs = 16000) {
-  const bodyStr = (bodyObj && typeof bodyObj === 'object' && Object.keys(bodyObj).length > 0)
-    ? JSON.stringify(bodyObj)
-    : (typeof bodyObj === 'string' ? bodyObj : '');
+let _rpcSendChain = Promise.resolve();
+function mqttSendRpc(pathOnly, qsStr = '', bodyObj = null, timeoutMs = 16000) {
+  const task = _rpcSendChain.then(async () => {
+    const bodyStr = (bodyObj && typeof bodyObj === 'object' && Object.keys(bodyObj).length > 0)
+      ? JSON.stringify(bodyObj)
+      : (typeof bodyObj === 'string' ? bodyObj : '');
 
-  if (bodyStr.length <= 700) {
-    return mqttSendCmd({ op: 'rpc', path: pathOnly, q: qsStr || '', body: bodyStr }, timeoutMs);
-  }
+    if (bodyStr.length <= 700) {
+      return mqttSendCmd({ op: 'rpc', path: pathOnly, q: qsStr || '', body: bodyStr }, timeoutMs);
+    }
 
-  const chunks = splitUtf8SafeChunks(bodyStr, 420);
-  const upId = ((Date.now() & 0xFFFFFF) >>> 0) || 1;
-  let lastRes = { ok: false, message: 'خطا در ارسال قطعات اطلاعات.' };
-  for (let i = 0; i < chunks.length; i++) {
-    lastRes = await mqttSendCmd({
-      op: 'rpc_up',
-      upId,
-      p: i,
-      n: chunks.length,
-      path: pathOnly,
-      q: qsStr || '',
-      d: chunks[i]
-    }, timeoutMs);
-    if (!lastRes || !lastRes.ok) return lastRes;
-  }
-  return lastRes;
+    const chunks = splitUtf8SafeChunks(bodyStr, 420);
+    const upId = ((Date.now() & 0xFFFFFF) >>> 0) || 1;
+    let lastRes = { ok: false, message: 'خطا در ارسال قطعات اطلاعات.' };
+    for (let i = 0; i < chunks.length; i++) {
+      lastRes = await mqttSendCmd({
+        op: 'rpc_up',
+        upId,
+        p: i,
+        n: chunks.length,
+        path: pathOnly,
+        q: qsStr || '',
+        d: chunks[i]
+      }, timeoutMs);
+      if (!lastRes || !lastRes.ok) return lastRes;
+    }
+    return lastRes;
+  });
+  _rpcSendChain = task.catch(() => {});
+  return task;
 }
 
 function sendMqttControlMsg(op, extra = {}) {
@@ -1127,7 +1132,17 @@ let _skelBuilt = false;
 async function initAuthAndStart() {
   initPassEyes();
   if ('serviceWorker' in navigator && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    const hadCtrl = !!navigator.serviceWorker.controller;
+    let swReloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadCtrl && !swReloaded) {
+        swReloaded = true;
+        window.location.reload();
+      }
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+      if (reg && reg.update) reg.update().catch(() => {});
+    }).catch(() => {});
   }
   const hasNewHash = absorbPairingHashFromUrl();
   if (!_skelBuilt) {
