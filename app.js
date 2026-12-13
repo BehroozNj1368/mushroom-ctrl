@@ -3075,22 +3075,36 @@ const EV_CAT_LABELS = {
 function toggleSetAcc(id) {
   const el = document.getElementById(id);
   if (!el) return;
-  const opened = el.classList.toggle('open');
-  if (!opened) return;
+  const willOpen = !el.classList.contains('open');
+  const scope = el.closest('.tab-page') || document;
+  scope.querySelectorAll('.set-acc.open').forEach(node => node.classList.remove('open'));
+  if (!willOpen) return;
+  el.classList.add('open');
   if (id === 'acc-evlog') loadEventLogs();
-  if (id === 'acc-sim') loadSmsInboxThreads();
   if (id === 'acc-wifi') loadWifiBank();
   if (connMode === 'mqtt' && id !== 'acc-evlog') loadDevConfigRemote(id === 'acc-wifi');
 }
 
-function toggleWifiSubAcc(id) {
-  const el = document.getElementById(id);
+function toggleSubAcc(parentId, subId, onOpenCb) {
+  const el = document.getElementById(subId);
   if (!el) return;
   const willOpen = !el.classList.contains('open');
-  document.querySelectorAll('#acc-wifi .sub-acc').forEach(node => node.classList.remove('open'));
+  document.querySelectorAll(`#${parentId} .sub-acc.open`).forEach(node => node.classList.remove('open'));
   if (!willOpen) return;
   el.classList.add('open');
-  if (id === 'subacc-modem') loadWifiBank();
+  if (typeof onOpenCb === 'function') onOpenCb();
+}
+
+function toggleWifiSubAcc(id) {
+  toggleSubAcc('acc-wifi', id, () => {
+    if (id === 'subacc-modem') loadWifiBank();
+  });
+}
+
+function toggleSimSubAcc(id) {
+  toggleSubAcc('acc-sim', id, () => {
+    if (id === 'subacc-sim-inbox') loadSmsInboxThreads();
+  });
 }
 
 function jalaliMonthDays(jy, jm) {
@@ -3810,15 +3824,21 @@ async function pollWifiTestStatus(attempt) {
     }
     if (btn) btn.disabled = false;
     if (res && res.connected) {
+      const testedSsid = (res.ssid || document.getElementById('setWifiSsid').value || '').trim();
       if (stEl) {
         stEl.className = 'info-note ok mt-8';
         stEl.textContent = res.message || `اتصال موفق (${res.ip})`;
       }
       document.getElementById('setWifiPass').value = '';
-      showToast('وای‌فای تایید و در بانک ذخیره شد!', 'ok');
+      showToast(res.savedOnly ? 'وای‌فای تایید و در حافظه ذخیره شد!' : 'وای‌فای متصل و در بانک ذخیره شد!', 'ok');
       loadWifiBank();
       refreshStatus(false);
       if (isMqtt) loadDevConfigRemote(true);
+      const curNm = (res.currentNetMode !== undefined) ? Number(res.currentNetMode)
+                  : ((latestStatus && latestStatus.wifiNetMode !== undefined) ? Number(latestStatus.wifiNetMode) : 0);
+      if (res.savedOnly || curNm === 1) {
+        openWifiPostTestModal(testedSsid, res.ip || '');
+      }
     } else if (res && res.done) {
       if (stEl) {
         stEl.className = 'info-note err mt-8';
@@ -3884,7 +3904,49 @@ function renderWifiBankList(nets, activeSsid) {
   }).join('');
 }
 
+function openWifiPostTestModal(ssid, ipStr) {
+  const sEsc = escHtml(ssid).replace(/'/g, '&#39;');
+  openModal(`
+    <h3>تأیید و انتخاب حالت شبکه</h3>
+    <p>رمز عبور شبکه <strong dir="ltr">${escHtml(ssid)}</strong> با موفقیت تایید و در حافظه دستگاه ذخیره شد${ipStr ? ` (IP تست: <bdi dir="ltr">${escHtml(ipStr)}</bdi>)` : ''}.</p>
+    <p class="muted mt-8">اکنون می‌خواهید دستگاه روی کدام حالت کاری قرار بگیرد؟</p>
+    <div class="btn-row mt-8" style="flex-direction:column;align-items:stretch;">
+      <button type="button" class="btn primary" onclick="closeModal(); showToast('شبکه فقط در حافظه ذخیره شد و هات‌اسپات حفظ گردید.', 'ok')">فقط در حافظه ذخیره بماند (حفظ حالت فعلی هات‌اسپات)</button>
+      <button type="button" class="btn outline" onclick="applySavedWifiMode('${sEsc}', 2)">اتصال به این مودم و بستن هات‌اسپات (فقط مودم)</button>
+      <button type="button" class="btn ghost" onclick="applySavedWifiMode('${sEsc}', 0)">اتصال به این مودم + روشن ماندن هات‌اسپات (دوگانه/اتو)</button>
+    </div>
+  `);
+}
+
+async function applySavedWifiMode(ssid, modeNum) {
+  closeModal();
+  const stEl = document.getElementById('wifiTestStatus');
+  if (stEl) {
+    stEl.className = 'info-note mt-8';
+    stEl.textContent = `در حال اعمال حالت جدید و اتصال به «${ssid}»...`;
+  }
+  try {
+    const res = await apiCall('/api/wifi/use', { method: 'POST', body: { ssid, applyMode: modeNum } });
+    showToast((res && res.message) || 'حالت ارتباط و اتصال شبکه اعمال شد.', (res && res.ok) ? 'ok' : 'err');
+    setTimeout(() => { loadWifiBank(); refreshStatus(false); }, 1800);
+  } catch {}
+}
+
 async function useSavedWifi(ssid) {
+  const curNm = (latestStatus && latestStatus.wifiNetMode !== undefined) ? Number(latestStatus.wifiNetMode) : 0;
+  if (curNm === 1) {
+    const sEsc = escHtml(ssid).replace(/'/g, '&#39;');
+    openModal(`
+      <h3>تغییر حالت از هات‌اسپات به مودم</h3>
+      <p>دستگاه هم‌اکنون در حالت <strong>فقط مستقیم (هات‌اسپات)</strong> است. برای اتصال به <strong dir="ltr">${escHtml(ssid)}</strong>، کدام حالت را انتخاب می‌کنید؟</p>
+      <div class="btn-row mt-8" style="flex-direction:column;align-items:stretch;">
+        <button type="button" class="btn primary" onclick="applySavedWifiMode('${sEsc}', 2)">تغییر به «فقط مودم» (خاموش شدن هات‌اسپات)</button>
+        <button type="button" class="btn outline" onclick="applySavedWifiMode('${sEsc}', 0)">تغییر به «دوگانه (هات‌اسپات + مودم)»</button>
+        <button type="button" class="btn ghost" onclick="closeModal()">انصراف (ماندن در هات‌اسپات)</button>
+      </div>
+    `);
+    return;
+  }
   const box = document.getElementById('wifiSelectedBox');
   if (box) box.classList.remove('hidden');
   const stEl = document.getElementById('wifiTestStatus');
@@ -4362,6 +4424,48 @@ async function runUssdNow() {
 // صندوق پیامک‌های ورودی روی SD و پشتیبان‌گیری/بازیابی تنظیمات NVS
 // =====================================================================
 let activeInboxThreadId = '';
+let smsInboxFilter = 'all';
+let smsInboxCachedThreads = [];
+let _smsMsgCache = [];
+
+function setSmsInboxFilter(f, btn) {
+  smsInboxFilter = f || 'all';
+  document.querySelectorAll('#smsInboxFilterBar .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+  renderSmsInboxThreadList();
+}
+
+function renderSmsInboxThreadList() {
+  const box = document.getElementById('smsInboxBox');
+  if (!box) return;
+  const list = smsInboxCachedThreads.filter(th => {
+    const st = String(th.lastStatus || '');
+    if (smsInboxFilter === 'tx') return st.startsWith('ارسالی');
+    if (smsInboxFilter === 'auth') return st.includes('مجاز') || st.includes('مهمان');
+    if (smsInboxFilter === 'other') return !st.startsWith('ارسالی') && !st.includes('مجاز') && !st.includes('مهمان');
+    return true;
+  });
+  if (!list.length) {
+    box.innerHTML = smsInboxCachedThreads.length
+      ? '<p class="muted">پیامکی در این دسته‌بندی وجود ندارد.</p>'
+      : '<p class="muted">هیچ پیامکی در صندوق ذخیره نشده است.</p>';
+    return;
+  }
+  box.innerHTML = list.map(th => {
+    const tidEsc = escHtml(th.id).replace(/'/g, '&#39;');
+    const sndEsc = escHtml(th.sender).replace(/'/g, '&#39;');
+    const isTx = String(th.lastStatus || '').startsWith('ارسالی');
+    const badge = isTx ? '<span class="inbox-dir-pill tx">ارسالی</span>' : '<span class="inbox-dir-pill rx">دریافتی</span>';
+    return `
+      <div class="inbox-thread" onclick="openSmsInboxThread('${tidEsc}', '${sndEsc}')">
+        <div class="inbox-th-top">
+          <span>${badge} <bdi dir="ltr">${escHtml(th.sender || th.id)}</bdi></span>
+          <span class="inbox-th-meta">${faNum(th.count)} پیام • ${escHtml(faNum(th.lastDate || ''))} ${escHtml(faNum(th.lastTime || ''))}</span>
+        </div>
+        <div class="inbox-th-prev">${escHtml(th.lastMsg || '')}</div>
+      </div>
+    `;
+  }).join('');
+}
 
 async function loadSmsInboxThreads(showFeedback = false) {
   const box = document.getElementById('smsInboxBox');
@@ -4373,24 +4477,12 @@ async function loadSmsInboxThreads(showFeedback = false) {
       box.innerHTML = '<p class="muted">خطا در خواندن صندوق پیامک‌های کارت SD.</p>';
       return;
     }
-    const list = res.threads.slice().sort((a, b) => {
+    smsInboxCachedThreads = res.threads.slice().sort((a, b) => {
       const ka = `${a.lastDate || ''} ${a.lastTime || ''}`;
       const kb = `${b.lastDate || ''} ${b.lastTime || ''}`;
       return kb.localeCompare(ka);
     });
-    if (!list.length) {
-      box.innerHTML = '<p class="muted">هیچ پیامکی در صندوق ذخیره نشده است.</p>';
-      return;
-    }
-    box.innerHTML = list.map(th => `
-      <div class="inbox-thread" onclick="openSmsInboxThread('${escHtml(th.id)}', '${escHtml(th.sender)}')">
-        <div class="inbox-th-top">
-          <span dir="ltr">${escHtml(th.sender || th.id)}</span>
-          <span class="inbox-th-meta">${faNum(th.count)} پیام • ${escHtml(faNum(th.lastDate || ''))} ${escHtml(faNum(th.lastTime || ''))}</span>
-        </div>
-        <div class="inbox-th-prev">${escHtml(th.lastMsg || '')}</div>
-      </div>
-    `).join('');
+    renderSmsInboxThreadList();
     if (showFeedback) showToast('صندوق پیامک بروزرسانی شد', 'ok');
   } catch {
     box.innerHTML = '<p class="muted">خطا در ارتباط با دستگاه برای خواندن صندوق پیامک.</p>';
@@ -4407,26 +4499,127 @@ async function openSmsInboxThread(threadId, senderTitle) {
       box.innerHTML = '<p class="muted">خطا در خواندن پیام‌های این سرشماره.</p>';
       return;
     }
+    const tidEsc = escHtml(threadId).replace(/'/g, '&#39;');
+    const sndDisplay = senderTitle || threadId;
+    const sndEsc = escHtml(sndDisplay).replace(/'/g, '&#39;');
+    const canReply = /^\+?[0-9]{4,18}$/.test(String(sndDisplay).replace(/[\s-]/g, '')) || /^09[0-9]{9}$/.test(threadId);
+    const msgs = res.messages.slice().sort((a, b) => (a.idx ?? 0) - (b.idx ?? 0));
+    _smsMsgCache = msgs;
+
     const head = `
       <div class="btn-row">
         <button class="btn outline sm" onclick="loadSmsInboxThreads()">بازگشت به همه سرشماره‌ها</button>
-        <button class="btn danger-outline sm" onclick="deleteSmsInboxThread('${escHtml(threadId)}')">حذف این گفتگو</button>
+        <button class="btn danger-outline sm" onclick="deleteSmsInboxThread('${tidEsc}')">حذف کل این گفتگو</button>
       </div>
-      <div class="sub-grp-title mt-8" dir="ltr">${escHtml(senderTitle || threadId)}</div>
+      <div class="sub-grp-title mt-8" dir="ltr">${escHtml(sndDisplay)}</div>
     `;
-    const rows = res.messages.map(m => `
-      <div class="inbox-msg">
-        <div class="inbox-msg-top">
-          <span>${escHtml(m.status || '')}</span>
-          <span>${escHtml(faNum(m.date || ''))} — ${escHtml(faNum(m.time || ''))}</span>
+    const rows = msgs.map((m, i) => {
+      const isTx = (m.dir === 'tx') || String(m.status || '').startsWith('ارسالی');
+      const idxAttr = (m.idx !== undefined && m.idx !== null) ? Number(m.idx) : -1;
+      return `
+        <div class="inbox-msg ${isTx ? 'tx' : 'rx'}">
+          <div class="inbox-msg-top">
+            <span class="inbox-dir-pill ${isTx ? 'tx' : 'rx'}">${isTx ? 'ارسالی' : 'دریافتی'} • ${escHtml(m.status || '')}</span>
+            <span>${escHtml(faNum(m.date || ''))} — ${escHtml(faNum(m.time || ''))}</span>
+          </div>
+          <div class="inbox-msg-body">${escHtml(m.msg || '')}</div>
+          <div class="inbox-msg-foot">
+            <button type="button" class="btn ghost sm" onclick="copySmsMsgText(${i})">کپی متن</button>
+            ${idxAttr >= 0 ? `<button type="button" class="inbox-msg-del" onclick="deleteSmsInboxMessage('${tidEsc}', '${sndEsc}', ${idxAttr})">حذف پیام</button>` : ''}
+          </div>
         </div>
-        <div class="inbox-msg-body">${escHtml(m.msg || '')}</div>
+      `;
+    }).join('');
+    const composer = canReply ? `
+      <div class="inbox-reply-bar">
+        <textarea id="inboxReplyText" placeholder="نوشتن پیامک جدید به ${escHtml(sndDisplay)}..."></textarea>
+        <button type="button" class="btn primary sm" onclick="sendReplyFromInbox('${tidEsc}', '${sndEsc}')">ارسال</button>
       </div>
-    `).join('');
-    box.innerHTML = head + (rows || '<p class="muted">پیامی در این گفتگو وجود ندارد.</p>');
+    ` : '<p class="muted mt-8">این سرشماره متنی/خدماتی است و امکان ارسال پاسخ مستقیم به آن وجود ندارد.</p>';
+
+    box.innerHTML = head + `<div id="inboxChatList" class="inbox-chat-list">${rows || '<p class="muted">پیامی در این گفتگو وجود ندارد.</p>'}</div>` + composer;
+    const chatList = document.getElementById('inboxChatList');
+    if (chatList) chatList.scrollTop = chatList.scrollHeight;
   } catch {
     box.innerHTML = '<p class="muted">خطا در بارگذاری گفتگو.</p>';
   }
+}
+
+function copySmsMsgText(cacheIdx) {
+  const item = _smsMsgCache[cacheIdx];
+  if (!item || !item.msg) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(item.msg).then(() => showToast('متن پیام کپی شد.', 'ok')).catch(() => {});
+  }
+}
+
+async function sendReplyFromInbox(threadId, targetNum) {
+  const el = document.getElementById('inboxReplyText');
+  if (!el) return;
+  const text = el.value.trim();
+  if (!text) return showToast('متن پیامک را وارد کنید.', 'err');
+  try {
+    const res = await apiCall('/api/sms/send', { method: 'POST', body: { number: targetNum, text } });
+    showToast((res && res.message) || 'ارسال شد.', (res && res.ok) ? 'ok' : 'err');
+    if (res && res.ok) {
+      el.value = '';
+      setTimeout(() => {
+        if (activeInboxThreadId === threadId) openSmsInboxThread(threadId, targetNum);
+      }, 4000);
+    }
+  } catch {}
+}
+
+function openNewSmsComposerModal() {
+  openModal(`
+    <h3>ارسال پیامک جدید از طریق ماژول</h3>
+    <div class="field">
+      <label>شماره موبایل گیرنده</label>
+      <input type="text" id="newSmsNum" dir="ltr" placeholder="09120000000">
+    </div>
+    <div class="field mt-8">
+      <label>متن پیامک</label>
+      <textarea id="newSmsBody" rows="3" placeholder="متن پیامک را بنویسید..."></textarea>
+    </div>
+    <div class="btn-row mt-8">
+      <button type="button" class="btn primary" onclick="submitNewSmsComposer()">ارسال پیامک</button>
+      <button type="button" class="btn ghost" onclick="closeModal()">انصراف</button>
+    </div>
+  `);
+}
+
+async function submitNewSmsComposer() {
+  const num = enDigits(document.getElementById('newSmsNum').value.trim());
+  const text = document.getElementById('newSmsBody').value.trim();
+  if (!num || num.length < 4) return showToast('شماره گیرنده معتبر وارد کنید.', 'err');
+  if (!text) return showToast('متن پیامک نمی‌تواند خالی باشد.', 'err');
+  try {
+    const res = await apiCall('/api/sms/send', { method: 'POST', body: { number: num, text } });
+    showToast((res && res.message) || 'در صف ارسال قرار گرفت.', (res && res.ok) ? 'ok' : 'err');
+    if (res && res.ok) {
+      closeModal();
+      setTimeout(() => loadSmsInboxThreads(false), 4500);
+    }
+  } catch {}
+}
+
+function deleteSmsInboxMessage(threadId, senderTitle, msgIdx) {
+  openTwoStepDeleteModal({
+    title: 'حذف تک‌پیام از گفتگو',
+    step1Html: 'آیا می‌خواهید فقط این یک پیام را از کارت حافظه حذف کنید؟',
+    step2Warn: 'پس از حذف، این پیام از فایل گفتگوی کارت حافظه قابل بازیابی نخواهد بود.',
+    confirmText: 'حذف این پیام',
+    onConfirm: async () => {
+      try {
+        const res = await apiCall('/api/sms/inbox/delete', { method: 'POST', body: { id: threadId, idx: msgIdx } });
+        showToast((res && res.message) || 'حذف شد.', (res && res.ok) ? 'ok' : 'err');
+        if (res && res.ok) {
+          if (_smsMsgCache.length <= 1) loadSmsInboxThreads();
+          else openSmsInboxThread(threadId, senderTitle);
+        }
+      } catch {}
+    }
+  });
 }
 
 function deleteSmsInboxThread(threadId) {

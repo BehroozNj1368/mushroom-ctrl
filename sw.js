@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushroom-ctrl-v24';
+const CACHE_NAME = 'mushroom-ctrl-v25';
 const SHELL_ASSETS = ['./', 'style.css', 'mqtt_bridge.js', 'app.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', event => {
@@ -29,6 +29,9 @@ self.addEventListener('fetch', event => {
   event.respondWith(
     (async () => {
       try {
+        if (typeof self.navigator !== 'undefined' && self.navigator.onLine === false) {
+          throw new Error('offline');
+        }
         const ctrl = new AbortController();
         const tid = setTimeout(() => ctrl.abort(), netTimeoutMs);
         const netRes = await fetch(event.request, { cache: 'no-store', signal: ctrl.signal });

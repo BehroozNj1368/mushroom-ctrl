@@ -376,7 +376,7 @@
 
         <div class="sub-acc-list mt-8">
           <!-- ۲. جست‌وجوی وای‌فای اطراف (مودم سالن) -->
-          <div class="sub-acc open" id="subacc-modem">
+          <div class="sub-acc" id="subacc-modem">
             <div class="sub-acc-head" onclick="toggleWifiSubAcc('subacc-modem')">
               <div>
                 <div class="sub-acc-title">۲. جست‌وجوی وای‌فای اطراف (مودم سالن)</div>
@@ -406,7 +406,7 @@
                     </div>
                   </div>
                   <div id="wifiTestStatus" class="info-note hidden mt-8"></div>
-                  <button class="btn primary full mt-8" id="btnTestWifi" onclick="testAndConnectWifi()">ذخیره و اتصال به این وای‌فای</button>
+                  <button class="btn primary full mt-8" id="btnTestWifi" onclick="testAndConnectWifi()">تست رمز و ذخیره در حافظه</button>
                 </div>
                 <div class="divider"></div>
               </div>
@@ -636,64 +636,121 @@
       </div>
       <div class="set-acc-body">
         <div id="smsStatusSummary" class="info-note mb-8">در حال دریافت وضعیت ماژول پیامک...</div>
-        <div class="grid-3">
-          <div class="field"><label>شماره مجاز اول (اصلی)</label><input type="text" id="setSmsNum0" placeholder="مثلاً 09120000000"></div>
-          <div class="field"><label>شماره مجاز دوم</label><input type="text" id="setSmsNum1" placeholder="اختیاری"></div>
-          <div class="field"><label>شماره مجاز سوم</label><input type="text" id="setSmsNum2" placeholder="اختیاری"></div>
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label>رمز ورود موقت مهمان پیامکی (۲۰ دقیقه‌ای)</label>
-            <div class="pass-wrap">
-              <input type="password" id="setSmsGuestPass" placeholder="رمز عددی یا متنی">
-              <button type="button" class="btn-eye" onclick="togglePassVis('setSmsGuestPass', this)" aria-label="نمایش رمز"></button>
+        <div class="sub-acc-list">
+          <!-- ۱. شماره‌های مجاز، رمز مهمان و تنظیمات هشدار -->
+          <div class="sub-acc" id="subacc-sim-auth">
+            <div class="sub-acc-head" onclick="toggleSimSubAcc('subacc-sim-auth')">
+              <div>
+                <div class="sub-acc-title">۱. شماره‌های مجاز، رمز مهمان و تنظیمات هشدار</div>
+                <div class="sub-acc-sub">ثبت شماره‌های مدیر، سوییچ هشدارهای پیامکی/تماس و ارسال تست</div>
+              </div>
+              <span class="sub-acc-chev">▼</span>
+            </div>
+            <div class="sub-acc-body">
+              <div class="grid-3">
+                <div class="field"><label>شماره مجاز اول (اصلی)</label><input type="text" id="setSmsNum0" placeholder="مثلاً 09120000000"></div>
+                <div class="field"><label>شماره مجاز دوم</label><input type="text" id="setSmsNum1" placeholder="اختیاری"></div>
+                <div class="field"><label>شماره مجاز سوم</label><input type="text" id="setSmsNum2" placeholder="اختیاری"></div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label>رمز ورود موقت مهمان پیامکی (۲۰ دقیقه‌ای)</label>
+                  <div class="pass-wrap">
+                    <input type="password" id="setSmsGuestPass" placeholder="رمز عددی یا متنی">
+                    <button type="button" class="btn-eye" onclick="togglePassVis('setSmsGuestPass', this)" aria-label="نمایش رمز"></button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>زبان ارسال پیامک‌ها</label>
+                  <select id="setSmsPersian">
+                    <option value="1">فارسی</option>
+                    <option value="0">انگلیسی</option>
+                  </select>
+                </div>
+              </div>
+              <div class="switch-row"><span>هشدار پیامکی بحران دمای بستر</span><input type="checkbox" id="chkSmsCompost" class="chk"></div>
+              <div class="switch-row"><span>هشدار پیامکی خطای سنسور سالن</span><input type="checkbox" id="chkSmsSensor" class="chk"></div>
+              <div class="switch-row"><span>هشدار پیامکی خروج شدید دمای سالن</span><input type="checkbox" id="chkSmsExtreme" class="chk"></div>
+              <div class="switch-row"><span>هشدار قطع و وصل برق شهر</span><input type="checkbox" id="chkSmsPower" class="chk"></div>
+              <div class="switch-row"><span>برقراری تماس صوتی خودکار هنگام بحران با شماره اول</span><input type="checkbox" id="chkSmsCall" class="chk"></div>
+              <div class="switch-row"><span>توقف شماره‌گیری بعدی در صورت رد تماس عمدی زیر ۲۵ ثانیه</span><input type="checkbox" id="chkStopCallReject" class="chk"></div>
+              <div class="grid-3 mt-8">
+                <div class="field"><label>فاصله تذکر پیامکی دوم (دقیقه)</label><input type="number" min="1" max="120" id="setRetry1Min"></div>
+                <div class="field"><label>فاصله تذکر پیامکی سوم (دقیقه)</label><input type="number" min="1" max="240" id="setRetry2Min"></div>
+                <div class="field"><label>تکرار تماس به شماره اول پس از بی‌پاسخی (دقیقه، ۰=خاموش)</label><input type="number" min="0" max="120" id="setCallRedialMin"></div>
+              </div>
+              <div class="btn-row">
+                <button class="btn primary" onclick="saveSmsSettings()">ذخیره تنظیمات پیامک و تماس</button>
+                <button class="btn outline" onclick="sendTestSmsNow()">ارسال پیامک تست</button>
+              </div>
             </div>
           </div>
-          <div class="field">
-            <label>زبان ارسال پیامک‌ها</label>
-            <select id="setSmsPersian">
-              <option value="1">فارسی</option>
-              <option value="0">انگلیسی</option>
-            </select>
+
+          <!-- ۲. استعلام اعتبار مالی سیم‌کارت (USSD) -->
+          <div class="sub-acc" id="subacc-sim-ussd">
+            <div class="sub-acc-head" onclick="toggleSimSubAcc('subacc-sim-ussd')">
+              <div>
+                <div class="sub-acc-title">۲. استعلام اعتبار مالی سیم‌کارت (USSD)</div>
+                <div class="sub-acc-sub">کد دستوری اپراتور و مشاهده موجودی شارژ/بسته</div>
+              </div>
+              <span class="sub-acc-chev">▼</span>
+            </div>
+            <div class="sub-acc-body">
+              <div class="field">
+                <label>کد دستوری اپراتور</label>
+                <input type="text" id="setUssdCode" dir="ltr" placeholder="*140*11#">
+              </div>
+              <div class="btn-row">
+                <button class="btn ghost sm" onclick="document.getElementById('setUssdCode').value='*140*11#'">همراه اول</button>
+                <button class="btn ghost sm" onclick="document.getElementById('setUssdCode').value='*141*1#'">ایرانسل</button>
+                <button class="btn ghost sm" onclick="document.getElementById('setUssdCode').value='*140#'">رایتل</button>
+                <button class="btn primary sm" onclick="runUssdNow()">استعلام اعتبار سیم‌کارت</button>
+              </div>
+              <div id="ussdResultBox" class="info-note mt-8">هنوز استعلامی انجام نشده است.</div>
+            </div>
           </div>
-        </div>
-        <div class="switch-row"><span>هشدار پیامکی بحران دمای بستر</span><input type="checkbox" id="chkSmsCompost" class="chk"></div>
-        <div class="switch-row"><span>هشدار پیامکی خطای سنسور سالن</span><input type="checkbox" id="chkSmsSensor" class="chk"></div>
-        <div class="switch-row"><span>هشدار پیامکی خروج شدید دمای سالن</span><input type="checkbox" id="chkSmsExtreme" class="chk"></div>
-        <div class="switch-row"><span>هشدار قطع و وصل برق شهر</span><input type="checkbox" id="chkSmsPower" class="chk"></div>
-        <div class="switch-row"><span>برقراری تماس صوتی خودکار هنگام بحران با شماره اول</span><input type="checkbox" id="chkSmsCall" class="chk"></div>
-        <div class="switch-row"><span>توقف شماره‌گیری بعدی در صورت رد تماس عمدی زیر ۲۵ ثانیه</span><input type="checkbox" id="chkStopCallReject" class="chk"></div>
-        <div class="grid-3 mt-8">
-          <div class="field"><label>فاصله تذکر پیامکی دوم (دقیقه)</label><input type="number" min="1" max="120" id="setRetry1Min"></div>
-          <div class="field"><label>فاصله تذکر پیامکی سوم (دقیقه)</label><input type="number" min="1" max="240" id="setRetry2Min"></div>
-          <div class="field"><label>تکرار تماس به شماره اول پس از بی‌پاسخی (دقیقه، ۰=خاموش)</label><input type="number" min="0" max="120" id="setCallRedialMin"></div>
-        </div>
-        <div class="btn-row">
-          <button class="btn primary" onclick="saveSmsSettings()">ذخیره تنظیمات پیامک و تماس</button>
-          <button class="btn outline" onclick="sendTestSmsNow()">ارسال پیامک تست</button>
-          <button class="btn ghost" onclick="openOfflineSmsModal()">پنل کنترل پیامکی آفلاین</button>
-        </div>
-        <div class="divider"></div>
-        <h4>استعلام اعتبار مالی سیم‌کارت</h4>
-        <div class="field">
-          <label>کد دستوری اپراتور</label>
-          <input type="text" id="setUssdCode" dir="ltr" placeholder="*140*11#">
-        </div>
-        <div class="btn-row">
-          <button class="btn ghost sm" onclick="document.getElementById('setUssdCode').value='*140*11#'">همراه اول</button>
-          <button class="btn ghost sm" onclick="document.getElementById('setUssdCode').value='*141*1#'">ایرانسل</button>
-          <button class="btn ghost sm" onclick="document.getElementById('setUssdCode').value='*140#'">رایتل</button>
-          <button class="btn primary sm" onclick="runUssdNow()">استعلام اعتبار سیم‌کارت</button>
-        </div>
-        <div id="ussdResultBox" class="info-note mt-8">هنوز استعلامی انجام نشده است.</div>
-        <div class="divider"></div>
-        <div class="sub-grp-title">صندوق پیامک‌های دریافتی (همراه من، اپراتور و همه‌سرشماره‌ها روی SD)</div>
-        <div class="btn-row">
-          <button class="btn outline sm" onclick="loadSmsInboxThreads(true)">بروزرسانی صندوق پیامک</button>
-          <button class="btn danger-outline sm" onclick="clearAllSmsInbox()">پاک‌سازی کل صندوق</button>
-        </div>
-        <div id="smsInboxBox" class="inbox-wrap mt-8">
-          <p class="muted">برای مشاهده پیامک‌های دریافتی روی بروزرسانی بزنید.</p>
+
+          <!-- ۳. صندوق پیامک‌های ارسالی و دریافتی (گفتگوی موبایلی) -->
+          <div class="sub-acc" id="subacc-sim-inbox">
+            <div class="sub-acc-head" onclick="toggleSimSubAcc('subacc-sim-inbox')">
+              <div>
+                <div class="sub-acc-title">۳. صندوق پیامک‌ها (ارسالی، دریافتی و گفتگو)</div>
+                <div class="sub-acc-sub">مشاهده کامل پیام‌ها، پاسخ مستقیم، حذف تکی/گروهی و بایگانی SD</div>
+              </div>
+              <span class="sub-acc-chev">▼</span>
+            </div>
+            <div class="sub-acc-body">
+              <div class="btn-row">
+                <button class="btn primary sm" onclick="openNewSmsComposerModal()">+ پیامک جدید</button>
+                <button class="btn outline sm" onclick="loadSmsInboxThreads(true)">بروزرسانی</button>
+                <button class="btn danger-outline sm" onclick="clearAllSmsInbox()">پاک‌سازی کل صندوق</button>
+              </div>
+              <div id="smsInboxFilterBar" class="seg-row mt-8">
+                <button type="button" class="seg-btn sm-chip active" onclick="setSmsInboxFilter('all', this)">همه</button>
+                <button type="button" class="seg-btn sm-chip" onclick="setSmsInboxFilter('auth', this)">مجاز و مهمان</button>
+                <button type="button" class="seg-btn sm-chip" onclick="setSmsInboxFilter('tx', this)">ارسالی</button>
+                <button type="button" class="seg-btn sm-chip" onclick="setSmsInboxFilter('other', this)">ناشناس/اپراتور</button>
+              </div>
+              <div id="smsInboxBox" class="inbox-wrap mt-8">
+                <p class="muted">در حال بارگذاری صندوق پیامک‌ها...</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- ۴. پنل کنترل آفلاین پیامکی سالن -->
+          <div class="sub-acc" id="subacc-sim-offline">
+            <div class="sub-acc-head" onclick="toggleSimSubAcc('subacc-sim-offline')">
+              <div>
+                <div class="sub-acc-title">۴. کنترل آفلاین پیامکی سالن (بدون وای‌فای و اینترنت)</div>
+                <div class="sub-acc-sub">ارسال دستورات آماده از طریق پیامک مستقیم گوشی به ماژول</div>
+              </div>
+              <span class="sub-acc-chev">▼</span>
+            </div>
+            <div class="sub-acc-body">
+              <p class="muted">اگر دسترسی به وای‌فای و اینترنت ندارید، با زدن دکمه زیر می‌توانید فرمان‌های آماده (وضعیت، تایید، بازدید، اعتبار، وای‌فای) را مستقیم در پیام‌رسان گوشی باز کرده و برای سیم‌کارت سالن بفرستید.</p>
+              <button class="btn outline full mt-8" onclick="openOfflineSmsModal()">باز کردن پنل کنترل پیامکی آفلاین</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -820,7 +877,7 @@
       </div>
     </div>
 
-    <div class="muted" style="text-align:center;font-size:12px;margin:10px 0 4px;">نسخه رابط وب: v24 (امکانات کامل اینترنتی و مستقیم)</div>
+    <div class="muted" style="text-align:center;font-size:12px;margin:10px 0 4px;">نسخه رابط وب: v25 (تأیید وای‌فای، آکاردئون یکپارچه و چت پیامکی کامل)</div>
 
   </section>
 
