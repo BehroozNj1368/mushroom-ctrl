@@ -4791,14 +4791,14 @@ const SMS_AUTO_SCHEMAS = [
   {
     ch: 2, title: 'فن اگزوز', faCmd: 'اگزوز', enCmd: 'EXH',
     fields: [
-      { k: 'en', fa: 'تایمر', en: 'EN', lbl: 'تایمر دوره‌ای تخلیه', t: 'bool', def: ac => ac.enableCO2VentControl !== false ? '1' : '0' },
+      { k: 'en', fa: 'فعال', en: 'EN', lbl: 'تایمر دوره‌ای تخلیه', t: 'bool', def: ac => ac.enableCO2VentControl !== false ? '1' : '0' },
       { k: 'mode', fa: 'حالت', en: 'MODE', lbl: 'حالت عملکرد', t: 'sel', opts: [['0', 'فقط تایمری'], ['1', 'همگام با کولر'], ['2', 'هر دو']], def: ac => String(ac.exhaustMode ?? 2) },
       { k: 'on', fa: 'روشن', en: 'ON', lbl: 'روشن دوره‌ای (دقیقه)', t: 'num', step: '1', def: ac => String(Math.max(1, Math.round((ac.cycleVentOnSec ?? 120) / 60))) },
       { k: 'off', fa: 'خاموش', en: 'OFF', lbl: 'خاموش دوره‌ای (دقیقه)', t: 'num', step: '1', def: ac => String(Math.max(1, Math.round((ac.cycleVentOffSec ?? 600) / 60))) },
-      { k: 'delay', fa: 'تاخیر', en: 'DELAY', lbl: 'تاخیر بعد از کولر (ثانیه)', t: 'num', step: '1', def: ac => String(ac.coolerToExhOnDelaySec ?? 15) },
+      { k: 'delay', fa: 'دیر', en: 'DELAY', lbl: 'تاخیر بعد از کولر (ثانیه)', t: 'num', step: '1', def: ac => String(ac.coolerToExhOnDelaySec ?? 15) },
       { k: 'post', fa: 'پس', en: 'POST', lbl: 'ادامه کار بعد از کولر (دقیقه)', t: 'num', step: '1', def: ac => String(Math.round((ac.exhOffDelaySec ?? 0) / 60)) },
       { k: 'dh', fa: 'شبنم', en: 'DH', lbl: 'پالس ضدشبنم', t: 'bool', def: ac => ac.exhDehumEnable !== false ? '1' : '0' },
-      { k: 'hmax', fa: 'سقف', en: 'HMAX', lbl: 'سقف بحرانی رطوبت (%)', t: 'num', step: '0.5', def: ac => Number(ac.humidityMaxCritical ?? 95).toFixed(1) },
+      { k: 'hmax', fa: 'سقف', en: 'HMAX', lbl: 'سقف بحرانی رطوبت (%)', t: 'num', step: '0.5', def: ac => String(Number(ac.humidityMaxCritical ?? 95)) },
       { k: 'pulse', fa: 'پالس', en: 'PULSE', lbl: 'مدت پالس ضدشبنم (ثانیه)', t: 'num', step: '1', def: ac => String(ac.exhDehumPulseSec ?? 30) }
     ]
   },
@@ -4810,9 +4810,9 @@ const SMS_AUTO_SCHEMAS = [
       { k: 'min', fa: 'پایین', en: 'MIN', lbl: 'حد پایین رطوبت (%)', t: 'num', step: '0.5', def: ac => Number(ac.humidityMin ?? 88).toFixed(1) },
       { k: 'max', fa: 'بالا', en: 'MAX', lbl: 'حد بالای رطوبت (%)', t: 'num', step: '0.5', def: ac => Number(ac.humidityMax ?? 92).toFixed(1) },
       { k: 'on', fa: 'پاشش', en: 'ON', lbl: 'مدت پاشش (ثانیه)', t: 'num', step: '1', def: ac => String(ac.mistPulseOnSec ?? 15) },
-      { k: 'wait', fa: 'استراحت', en: 'WAIT', lbl: 'استراحت جذب (دقیقه)', t: 'num', step: '1', def: ac => String(ac.mistPulseWaitMin ?? 3) },
-      { k: 'lp', fa: 'قفل_پمپ', en: 'LP', lbl: 'قفل هنگام کار پمپ', t: 'bool', def: ac => ac.mistLockWithPump ? '1' : '0' },
-      { k: 'lh', fa: 'قفل_بخاری', en: 'LH', lbl: 'قفل هنگام کار بخاری', t: 'bool', def: ac => ac.mistLockWithHeat ? '1' : '0' }
+      { k: 'wait', fa: 'صبر', en: 'WAIT', lbl: 'استراحت جذب (دقیقه)', t: 'num', step: '1', def: ac => String(ac.mistPulseWaitMin ?? 3) },
+      { k: 'lp', fa: 'پمپ', en: 'LP', lbl: 'قفل هنگام کار پمپ', t: 'bool', def: ac => ac.mistLockWithPump ? '1' : '0' },
+      { k: 'lh', fa: 'بخاری', en: 'LH', lbl: 'قفل هنگام کار بخاری', t: 'bool', def: ac => ac.mistLockWithHeat ? '1' : '0' }
     ]
   },
   {
@@ -4879,7 +4879,10 @@ function buildChAutoSmsText(ch, showErr = false) {
     const el = document.getElementById(`scfg-${ch}-${f.k}`);
     if (!el) continue;
     let v = (f.t === 'bool') ? (el.checked ? '1' : '0') : enDigits(el.value || '').trim();
-    if (f.t === 'num' && v === '') continue;
+    if (f.t === 'num') {
+      if (v === '') continue;
+      v = v.replace(/\.0+$/, '');
+    }
     if (f.t === 'time' && !/^\d{1,2}:\d{2}$/.test(v)) {
       if (showErr) showToast('ساعت را با فرمت 08:00 وارد کنید.', 'err');
       return '';
@@ -4897,7 +4900,8 @@ function updateChAutoSmsPreview(ch) {
   const el = document.getElementById(`scfg-prev-${ch}`);
   if (!el) return;
   const txt = buildChAutoSmsText(ch, false);
-  el.textContent = txt || '';
+  const maxLen = (getSmsLang() === 'en') ? 155 : 70;
+  el.textContent = txt ? `${txt} (${faNum(txt.length)}/${faNum(maxLen)})` : '';
 }
 
 function launchChAutoSms(ch) {
