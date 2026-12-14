@@ -878,7 +878,8 @@ function startMqttTransport(prof) {
       if (!isRetained && latestStatus) {
         if (obj.ac) latestStatus.activeConfig = obj.ac;
         if (obj.aux) latestStatus.auxConfig = obj.aux;
-        applyMqttStatusToUi(true);
+        applyMqttStatusToUi(false);
+        if (currentTab === 4) updateSettingsSummaries(latestStatus);
         if (currentTab === 1) loadPrograms();
       }
     } else if (topic.endsWith('/progs')) {
@@ -3326,9 +3327,9 @@ function updateSettingsSummaries(st) {
     }
   }
   renderConnectedModemBox(st);
-  if (connMode === 'mqtt' && st.wifiRadioOn && st.wifiStaConnected && (netModeNum === 0 || netModeNum === 2) && !st.staSsid) {
+  if (connMode === 'mqtt' && !mqttDevLoadedOnce && st.wifiRadioOn && st.wifiStaConnected && (netModeNum === 0 || netModeNum === 2) && !st.staSsid) {
     const accWifi = document.getElementById('acc-wifi');
-    if (accWifi && accWifi.classList.contains('open')) loadDevConfigRemote(true);
+    if (accWifi && accWifi.classList.contains('open')) loadDevConfigRemote(false);
   }
   setTxt('sub-wifi-modem', dc.wifiSsid ? `شبکه فعلی: ${dc.wifiSsid}${st.wifiStaConnected ? ' (متصل)' : ''}` : 'تنظیم مودم و شبکه‌های ذخیره‌شده');
   setTxt('sub-wifi-adv', `${radioShort} (${netModeFa})${mq.enabled ? ' | اینترنت فعال' : ' | اینترنت خاموش'}`);
@@ -3397,9 +3398,6 @@ function syncSettingsInputs(st) {
   document.getElementById('setWifiSsid').value = dc.wifiSsid || '';
   const activeModemSsid = st.staSsid || (st.wifiStaConnected ? (dc.wifiSsid || '') : '');
   renderWifiBankList(mqttWifiBank, activeModemSsid);
-  if (document.getElementById('acc-wifi') && document.getElementById('acc-wifi').classList.contains('open')) {
-    loadWifiBank();
-  }
   const mq = st.mqtt || {};
   document.getElementById('chkMqttEn').checked = !!mq.enabled;
   document.getElementById('setMqttHost').value = mq.brokerHost || DEFAULT_MQTT_HOST;
@@ -3651,9 +3649,10 @@ async function saveHardwareSettings() {
       relayMinOffTimeSec: Math.max(0, intV('setRelMinOff'))
     };
     const res = await apiCall('/api/cmd/device', { method: 'POST', body: devBody });
+    if (res && res.ok !== false) applyLocalDevicePatch(devBody);
     showToast(res.message || 'تنظیمات سخت‌افزار ذخیره شد.', res.ok ? 'ok' : 'err');
-    refreshStatus(false);
     if (connMode === 'mqtt') loadDevConfigRemote(true);
+    else refreshStatus(false);
   } catch {}
 }
 
@@ -3666,18 +3665,17 @@ async function saveWifiModeSettings() {
         return;
       }
     }
-    const res = await apiCall('/api/cmd/device', {
-      method: 'POST',
-      body: {
-        wifiNetMode: Number.isNaN(nm) ? 0 : nm,
-        apIdleOffMin: Number.isNaN(apIdle) ? 10 : apIdle,
-        wifiAlwaysOn: !!document.getElementById('chkWifiAlwaysOn').checked,
-        wifiAutoOffMin: parseInt(document.getElementById('setWifiAutoOff').value, 10) || 0
-      }
-    });
+    const devModeBody = {
+      wifiNetMode: Number.isNaN(nm) ? 0 : nm,
+      apIdleOffMin: Number.isNaN(apIdle) ? 10 : apIdle,
+      wifiAlwaysOn: !!document.getElementById('chkWifiAlwaysOn').checked,
+      wifiAutoOffMin: parseInt(document.getElementById('setWifiAutoOff').value, 10) || 0
+    };
+    const res = await apiCall('/api/cmd/device', { method: 'POST', body: devModeBody });
+    if (res && res.ok !== false) applyLocalDevicePatch(devModeBody);
     showToast(res.message || 'تنظیمات ارتباطی برد ذخیره شد.');
-    refreshStatus(false);
     if (connMode === 'mqtt') loadDevConfigRemote(true);
+    else refreshStatus(false);
   } catch {}
 }
 
@@ -3705,10 +3703,13 @@ async function saveHotspotSettings() {
   if (apPass.length >= 8) body.apPass = apPass;
   try {
     const res = await apiCall('/api/cmd/device', { method: 'POST', body });
+    if (res && res.ok !== false) {
+      applyLocalDevicePatch(body);
+      document.getElementById('setApPass').value = '';
+    }
     showToast(res.message || 'تنظیمات هات‌اسپات ذخیره شد.', res.ok ? 'ok' : 'err');
-    if (res.ok) document.getElementById('setApPass').value = '';
-    refreshStatus(false);
     if (connMode === 'mqtt') loadDevConfigRemote(true);
+    else refreshStatus(false);
   } catch {}
 }
 
@@ -4210,21 +4211,34 @@ async function sharePwaPairingLink() {
   copyPwaPairingLink();
 }
 
+function applyLocalDevicePatch(patch) {
+  if (!latestStatus || !patch) return;
+  if (!latestStatus.deviceConfig) latestStatus.deviceConfig = {};
+  Object.keys(patch).forEach((k) => {
+    if (k === 'wifiNetMode') latestStatus.wifiNetMode = Number(patch[k]);
+    else if (k === 'apIdleOffMin') latestStatus.apIdleOffMin = Number(patch[k]);
+    else if (k !== 'setHotspot' && k !== 'apPass' && k !== 'setGuestPass' && k !== 'smsGuestPass') {
+      latestStatus.deviceConfig[k] = patch[k];
+    }
+  });
+  updateSettingsSummaries(latestStatus);
+}
+
 async function saveDisplayBuzzSettings() {
+  const body = {
+    buzzerKeyClick: !!document.getElementById('chkBuzzClick').checked,
+    buzzerAlarm: !!document.getElementById('chkBuzzAlarm').checked,
+    oledAutoReturnSec: parseInt(document.getElementById('setOledAutoRet').value, 10),
+    oledStandbyMin: parseInt(document.getElementById('setOledStandby').value, 10),
+    oledWakeOnAlarm: !!document.getElementById('chkOledWakeAlm').checked,
+    oledWakeOnOutOfRange: !!document.getElementById('chkOledWakeRng').checked
+  };
   try {
-    const res = await apiCall('/api/cmd/device', {
-      method: 'POST',
-      body: {
-        buzzerKeyClick: !!document.getElementById('chkBuzzClick').checked,
-        buzzerAlarm: !!document.getElementById('chkBuzzAlarm').checked,
-        oledAutoReturnSec: parseInt(document.getElementById('setOledAutoRet').value, 10),
-        oledStandbyMin: parseInt(document.getElementById('setOledStandby').value, 10),
-        oledWakeOnAlarm: !!document.getElementById('chkOledWakeAlm').checked,
-        oledWakeOnOutOfRange: !!document.getElementById('chkOledWakeRng').checked
-      }
-    });
+    const res = await apiCall('/api/cmd/device', { method: 'POST', body });
+    if (res && res.ok !== false) applyLocalDevicePatch(body);
     showToast(res.message || 'تنظیمات نمایشگر و بازر ذخیره شد.');
-    refreshStatus(false);
+    if (connMode === 'mqtt') loadDevConfigRemote(true);
+    else refreshStatus(false);
   } catch {}
 }
 
@@ -4263,10 +4277,11 @@ async function saveSmsSettings() {
   try {
     const res = await apiCall('/api/cmd/device', { method: 'POST', body });
     await apiCall('/api/cmd/aux', { method: 'POST', body: { callRedialMin: redialMin, stopCallOnReject } });
+    if (res && res.ok !== false) applyLocalDevicePatch(body);
     showToast(res.message || 'تنظیمات پیامک و تماس ذخیره شد.', res.ok ? 'ok' : 'err');
     if (res.ok && gp.length > 0) document.getElementById('setSmsGuestPass').value = '';
-    refreshStatus(false);
     if (connMode === 'mqtt') loadDevConfigRemote(true);
+    else refreshStatus(false);
   } catch {}
 }
 
@@ -4741,66 +4756,241 @@ function restoreBackupFromFile(inp) {
 // پنل آفلاین کنترل پیامکی از راه دور (کارکرد روی گوشی حتی خارج از سالن)
 // =====================================================================
 const SMS_RELAY_ROWS = [
-  ['P0', 'فن کولر'],
-  ['P1', 'پمپ کولر'],
-  ['P2', 'فن اگزوز'],
-  ['P3', 'شیر مهپاش'],
-  ['P4', 'سروو بخاری'],
-  ['P5', 'فن هوای تازه'],
-  ['P6', 'سرمایش کمکی'],
-  ['P7', 'روشنایی سالن']
+  ['فن کولر', 'کولر', 'COOL'],
+  ['پمپ کولر', 'پمپ', 'PUMP'],
+  ['فن اگزوز', 'اگزوز', 'EXH'],
+  ['مهپاش', 'مهپاش', 'MIST'],
+  ['بخاری', 'بخاری', 'HEAT'],
+  ['هوای تازه', 'تازه', 'FRESH'],
+  ['کولر کمکی', 'کمکی', 'AUX'],
+  ['روشنایی', 'نور', 'LIGHT']
 ];
+
+const SMS_AUTO_SCHEMAS = [
+  {
+    ch: 0, title: 'فن کولر', faCmd: 'کولر', enCmd: 'COOL',
+    fields: [
+      { k: 'en', fa: 'فعال', en: 'EN', lbl: 'کنترل خودکار دما', t: 'bool', def: ac => ac.enableTempControl ? '1' : '0' },
+      { k: 'on', fa: 'روشن', en: 'ON', lbl: 'دمای روشن سرمایش (°)', t: 'num', step: '0.1', def: ac => Number(ac.tempMax ?? 19).toFixed(1) },
+      { k: 'off', fa: 'خاموش', en: 'OFF', lbl: 'دمای خاموش سرمایش (°)', t: 'num', step: '0.1', def: ac => Number((ac.tempMax ?? 19) - (ac.tempHysteresis ?? 0.5)).toFixed(1) },
+      { k: 'circ', fa: 'گردش', en: 'CIRC', lbl: 'گردش هوای دوره‌ای', t: 'bool', def: ac => ac.enableCirculationControl ? '1' : '0' },
+      { k: 'con', fa: 'گروشن', en: 'CON', lbl: 'روشن گردش (دقیقه)', t: 'num', step: '1', def: ac => String(Math.max(1, Math.round((ac.cycleCircOnSec ?? 60) / 60))) },
+      { k: 'coff', fa: 'گخاموش', en: 'COFF', lbl: 'خاموش گردش (دقیقه)', t: 'num', step: '1', def: ac => String(Math.max(1, Math.round((ac.cycleCircOffSec ?? 300) / 60))) }
+    ]
+  },
+  {
+    ch: 1, title: 'پمپ کولر', faCmd: 'پمپ', enCmd: 'PUMP',
+    fields: [
+      { k: 'cool', fa: 'سرمایش', en: 'COOL', lbl: 'پمپ در سرمایش', t: 'bool', def: ac => ac.pumpInCool !== false ? '1' : '0' },
+      { k: 'heat', fa: 'گرمایش', en: 'HEAT', lbl: 'پمپ در گرمایش', t: 'bool', def: ac => ac.pumpInHeat ? '1' : '0' },
+      { k: 'circ', fa: 'گردش', en: 'CIRC', lbl: 'پمپ در گردش هوا', t: 'bool', def: ac => ac.pumpInCirc ? '1' : '0' },
+      { k: 'pre', fa: 'پیش', en: 'PRE', lbl: 'پیش‌خیس پوشال (ثانیه)', t: 'num', step: '1', def: ac => String(ac.pumpToFanOnDelaySec ?? 60) },
+      { k: 'post', fa: 'پس', en: 'POST', lbl: 'تاخیر خاموشی پمپ (ثانیه)', t: 'num', step: '1', def: ac => String(ac.fanToPumpOffDelaySec ?? 5) }
+    ]
+  },
+  {
+    ch: 2, title: 'فن اگزوز', faCmd: 'اگزوز', enCmd: 'EXH',
+    fields: [
+      { k: 'en', fa: 'تایمر', en: 'EN', lbl: 'تایمر دوره‌ای تخلیه', t: 'bool', def: ac => ac.enableCO2VentControl !== false ? '1' : '0' },
+      { k: 'mode', fa: 'حالت', en: 'MODE', lbl: 'حالت عملکرد', t: 'sel', opts: [['0', 'فقط تایمری'], ['1', 'همگام با کولر'], ['2', 'هر دو']], def: ac => String(ac.exhaustMode ?? 2) },
+      { k: 'on', fa: 'روشن', en: 'ON', lbl: 'روشن دوره‌ای (دقیقه)', t: 'num', step: '1', def: ac => String(Math.max(1, Math.round((ac.cycleVentOnSec ?? 120) / 60))) },
+      { k: 'off', fa: 'خاموش', en: 'OFF', lbl: 'خاموش دوره‌ای (دقیقه)', t: 'num', step: '1', def: ac => String(Math.max(1, Math.round((ac.cycleVentOffSec ?? 600) / 60))) },
+      { k: 'delay', fa: 'تاخیر', en: 'DELAY', lbl: 'تاخیر بعد از کولر (ثانیه)', t: 'num', step: '1', def: ac => String(ac.coolerToExhOnDelaySec ?? 15) },
+      { k: 'post', fa: 'پس', en: 'POST', lbl: 'ادامه کار بعد از کولر (دقیقه)', t: 'num', step: '1', def: ac => String(Math.round((ac.exhOffDelaySec ?? 0) / 60)) },
+      { k: 'dh', fa: 'شبنم', en: 'DH', lbl: 'پالس ضدشبنم', t: 'bool', def: ac => ac.exhDehumEnable !== false ? '1' : '0' },
+      { k: 'hmax', fa: 'سقف', en: 'HMAX', lbl: 'سقف بحرانی رطوبت (%)', t: 'num', step: '0.5', def: ac => Number(ac.humidityMaxCritical ?? 95).toFixed(1) },
+      { k: 'pulse', fa: 'پالس', en: 'PULSE', lbl: 'مدت پالس ضدشبنم (ثانیه)', t: 'num', step: '1', def: ac => String(ac.exhDehumPulseSec ?? 30) }
+    ]
+  },
+  {
+    ch: 3, title: 'مهپاش', faCmd: 'مهپاش', enCmd: 'MIST',
+    fields: [
+      { k: 'en', fa: 'فعال', en: 'EN', lbl: 'کنترل خودکار رطوبت', t: 'bool', def: ac => ac.enableHumidityControl !== false ? '1' : '0' },
+      { k: 'mode', fa: 'حالت', en: 'MODE', lbl: 'حالت پاشش', t: 'sel', opts: [['0', 'هوشمند سنسوری'], ['1', 'فقط تایمری']], def: ac => String(ac.mistMode ?? 0) },
+      { k: 'min', fa: 'پایین', en: 'MIN', lbl: 'حد پایین رطوبت (%)', t: 'num', step: '0.5', def: ac => Number(ac.humidityMin ?? 88).toFixed(1) },
+      { k: 'max', fa: 'بالا', en: 'MAX', lbl: 'حد بالای رطوبت (%)', t: 'num', step: '0.5', def: ac => Number(ac.humidityMax ?? 92).toFixed(1) },
+      { k: 'on', fa: 'پاشش', en: 'ON', lbl: 'مدت پاشش (ثانیه)', t: 'num', step: '1', def: ac => String(ac.mistPulseOnSec ?? 15) },
+      { k: 'wait', fa: 'استراحت', en: 'WAIT', lbl: 'استراحت جذب (دقیقه)', t: 'num', step: '1', def: ac => String(ac.mistPulseWaitMin ?? 3) },
+      { k: 'lp', fa: 'قفل_پمپ', en: 'LP', lbl: 'قفل هنگام کار پمپ', t: 'bool', def: ac => ac.mistLockWithPump ? '1' : '0' },
+      { k: 'lh', fa: 'قفل_بخاری', en: 'LH', lbl: 'قفل هنگام کار بخاری', t: 'bool', def: ac => ac.mistLockWithHeat ? '1' : '0' }
+    ]
+  },
+  {
+    ch: 4, title: 'بخاری', faCmd: 'بخاری', enCmd: 'HEAT',
+    fields: [
+      { k: 'on', fa: 'روشن', en: 'ON', lbl: 'دمای روشن گرمایش (°)', t: 'num', step: '0.1', def: ac => Number(ac.tempMin ?? 17).toFixed(1) },
+      { k: 'off', fa: 'خاموش', en: 'OFF', lbl: 'دمای خاموش گرمایش (°)', t: 'num', step: '0.1', def: ac => { const h = ac.heatHysteresis > 0.05 ? ac.heatHysteresis : (ac.tempHysteresis ?? 0.5); return Number((ac.tempMin ?? 17) + h).toFixed(1); } },
+      { k: 'diff', fa: 'اختلاف', en: 'DIFF', lbl: 'حداقل اختلاف اتاقک (°)', t: 'num', step: '0.1', def: ac => Number(ac.chamberDiffMin ?? 2).toFixed(1) },
+      { k: 'step', fa: 'پله', en: 'STEP', lbl: 'اندازه هر پله (%)', t: 'num', step: '1', def: ac => String(ac.heatStepPercent ?? 10) },
+      { k: 'int', fa: 'فاصله', en: 'INT', lbl: 'فاصله پله‌ها (ثانیه)', t: 'num', step: '1', def: ac => String(ac.heatStepIntervalSec ?? 180) },
+      { k: 'purge', fa: 'تخلیه', en: 'PURGE', lbl: 'تخلیه گرما (دقیقه)', t: 'num', step: '1', def: ac => String(Math.round((ac.heaterPostPurgeSec ?? 120) / 60)) }
+    ]
+  },
+  {
+    ch: 5, title: 'هوای تازه', faCmd: 'تازه', enCmd: 'FRESH',
+    fields: [
+      { k: 'follow', fa: 'همراه', en: 'FOLLOW', lbl: 'همراهی با کولر و بخاری', t: 'bool', def: ac => ac.freshAirFollowCooler !== false ? '1' : '0' },
+      { k: 'post', fa: 'پس', en: 'POST', lbl: 'تاخیر بستن بعد از کولر (دقیقه)', t: 'num', step: '1', def: ac => String(Math.round((ac.freshAirPostDelaySec ?? 60) / 60)) }
+    ]
+  },
+  {
+    ch: 6, title: 'کولر کمکی', faCmd: 'کمکی', enCmd: 'AUX',
+    fields: [
+      { k: 'en', fa: 'فعال', en: 'EN', lbl: 'فعال‌سازی سرمایش کمکی', t: 'bool', def: ac => ac.auxCoolEnable ? '1' : '0' },
+      { k: 'off', fa: 'اختلاف', en: 'OFF', lbl: 'اختلاف بالاتر از سقف کولر (°)', t: 'num', step: '0.1', def: ac => Number(ac.auxCoolTempOffset ?? 2.5).toFixed(1) }
+    ]
+  },
+  {
+    ch: 7, title: 'روشنایی', faCmd: 'نور', enCmd: 'LIGHT',
+    fields: [
+      { k: 'en', fa: 'فعال', en: 'EN', lbl: 'زمان‌بندی خودکار روشنایی', t: 'bool', def: ac => ac.lightTimerEnable ? '1' : '0' },
+      { k: 'on', fa: 'روشن', en: 'ON', lbl: 'ساعت روشن شدن (ساعت:دقیقه)', t: 'time', def: ac => `${String(ac.lightOnHour ?? 8).padStart(2, '0')}:${String(ac.lightOnMin ?? 0).padStart(2, '0')}` },
+      { k: 'off', fa: 'خاموش', en: 'OFF', lbl: 'ساعت خاموش شدن (ساعت:دقیقه)', t: 'time', def: ac => `${String(ac.lightOffHour ?? 20).padStart(2, '0')}:${String(ac.lightOffMin ?? 0).padStart(2, '0')}` }
+    ]
+  }
+];
+
+function getSmsLang() {
+  const saved = lsGet('mh_sms_lang', '');
+  if (saved === 'fa' || saved === 'en') return saved;
+  return (latestStatus && latestStatus.deviceConfig && latestStatus.deviceConfig.smsPersian === false) ? 'en' : 'fa';
+}
+
+function setSmsLang(lang) {
+  lsSet('mh_sms_lang', lang === 'en' ? 'en' : 'fa');
+  openOfflineSmsModal();
+}
+
+function getSmsAutoVal(ch, f) {
+  const ac = (latestStatus && latestStatus.activeConfig) || null;
+  let stored = {};
+  try { stored = JSON.parse(lsGet('mh_sms_auto_ch_' + ch, '{}')) || {}; } catch {}
+  if (stored[f.k] !== undefined && stored[f.k] !== '') return String(stored[f.k]);
+  return f.def(ac || {});
+}
+
+function buildChAutoSmsText(ch, showErr = false) {
+  const schema = SMS_AUTO_SCHEMAS.find(s => s.ch === ch);
+  if (!schema) return '';
+  const lang = getSmsLang();
+  const saved = {};
+  const pairs = [];
+  for (const f of schema.fields) {
+    const el = document.getElementById(`scfg-${ch}-${f.k}`);
+    if (!el) continue;
+    let v = (f.t === 'bool') ? (el.checked ? '1' : '0') : enDigits(el.value || '').trim();
+    if (f.t === 'num' && v === '') continue;
+    if (f.t === 'time' && !/^\d{1,2}:\d{2}$/.test(v)) {
+      if (showErr) showToast('ساعت را با فرمت 08:00 وارد کنید.', 'err');
+      return '';
+    }
+    saved[f.k] = v;
+    const kName = (lang === 'en') ? f.en : f.fa;
+    pairs.push(`${kName}=${v}`);
+  }
+  if (!pairs.length) return '';
+  lsSet('mh_sms_auto_ch_' + ch, JSON.stringify(saved));
+  return `${lang === 'en' ? schema.enCmd : schema.faCmd} ${pairs.join(' ')}`;
+}
+
+function updateChAutoSmsPreview(ch) {
+  const el = document.getElementById(`scfg-prev-${ch}`);
+  if (!el) return;
+  const txt = buildChAutoSmsText(ch, false);
+  el.textContent = txt || '';
+}
+
+function launchChAutoSms(ch) {
+  const txt = buildChAutoSmsText(ch, true);
+  if (!txt) return;
+  launchSmsCmd(txt);
+}
 
 function openOfflineSmsModal() {
   const savedPhone = lsGet('mh_sim_phone', '');
   const savedGuest = lsGet('mh_guest_pass', '');
+  const lang = getSmsLang();
+  const isEn = (lang === 'en');
+  const cmd = (fa, en) => isEn ? en : fa;
   openModal(`
     <h3>پنل آفلاین کنترل پیامکی سالن</h3>
-    <p class="muted">این بخش بدون نیاز به اتصال به شبکه سالن کار می‌کند و فرمان‌های آماده را مستقیماً در پیام‌رسان گوشی باز می‌کند.</p>
+    <p class="muted">تمام فرمان‌ها و تنظیمات خروجی‌ها را به متن ساده و قابل تایپ دستی در پیام‌رسان گوشی تبدیل می‌کند.</p>
     <div class="grid-2">
       <div class="field">
         <label>شماره سیم‌کارت داخل دستگاه</label>
         <input type="text" id="offSmsPhone" dir="ltr" value="${escHtml(savedPhone)}" placeholder="0912..." onchange="lsSet('mh_sim_phone', this.value.trim())">
       </div>
       <div class="field">
-        <label>رمز مهمان پیامکی (اختیاری)</label>
-        <div class="pass-wrap">
-          <input type="password" id="offSmsGuest" value="${escHtml(savedGuest)}" placeholder="رمز مهمان" onchange="lsSet('mh_guest_pass', this.value)">
-          <button type="button" class="btn-eye" onclick="togglePassVis('offSmsGuest', this)">${EYE_OPEN_SVG}</button>
-        </div>
+        <label>زبان متن پیامک ارسالی</label>
+        <select id="offSmsLang" onchange="setSmsLang(this.value)">
+          <option value="fa" ${!isEn ? 'selected' : ''}>فقط فارسی</option>
+          <option value="en" ${isEn ? 'selected' : ''}>فقط انگلیسی</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label>رمز مهمان پیامکی (اختیاری)</label>
+      <div class="pass-wrap">
+        <input type="password" id="offSmsGuest" value="${escHtml(savedGuest)}" placeholder="رمز مهمان" onchange="lsSet('mh_guest_pass', this.value)">
+        <button type="button" class="btn-eye" onclick="togglePassVis('offSmsGuest', this)">${EYE_OPEN_SVG}</button>
       </div>
     </div>
     <div class="grid-2 mt-8">
-      <button class="btn primary sm" onclick="launchSmsCmd('وضعیت')">دریافت وضعیت کامل سالن</button>
-      <button class="btn outline sm" onclick="launchSmsCmd('تایید')">تأیید و سکوت هشدار</button>
-      <button class="btn outline sm" onclick="launchSmsCmd('بازدید')">فعال یا لغو حالت بازدید</button>
-      <button class="btn outline sm" onclick="launchSmsCmd('اعتبار')">استعلام اعتبار سیم‌کارت</button>
-      <button class="btn ghost sm" onclick="launchSmsCmd('وایفای روشن')">روشن کردن شبکه بی‌سیم</button>
-      <button class="btn ghost sm" onclick="launchSmsCmd('وایفای خاموش')">خاموش کردن شبکه بی‌سیم</button>
+      <button class="btn primary sm" onclick="launchSmsCmd('${cmd('وضعیت', 'STATUS')}')">دریافت وضعیت کامل سالن</button>
+      <button class="btn outline sm" onclick="launchSmsCmd('${cmd('تایید', 'ACK')}')">تأیید و سکوت هشدار</button>
+      <button class="btn outline sm" onclick="launchSmsCmd('${cmd('بازدید', 'VISIT')}')">فعال یا لغو حالت بازدید</button>
+      <button class="btn outline sm" onclick="launchSmsCmd('${cmd('اعتبار', 'CREDIT')}')">استعلام اعتبار سیم‌کارت</button>
+      <button class="btn ghost sm" onclick="launchSmsCmd('${cmd('وایفای روشن', 'WIFI ON')}')">روشن کردن شبکه بی‌سیم</button>
+      <button class="btn ghost sm" onclick="launchSmsCmd('${cmd('وایفای خاموش', 'WIFI OFF')}')">خاموش کردن شبکه بی‌سیم</button>
       <button class="btn ghost sm" onclick="launchGuestSms()">ورود با رمز مهمان</button>
-      <button class="btn danger-outline sm" onclick="launchSmsCmd('خروج')">خروج از دسترسی مهمان</button>
+      <button class="btn danger-outline sm" onclick="launchSmsCmd('${cmd('خروج', 'EXIT')}')">خروج از دسترسی مهمان</button>
     </div>
-    <div class="sub-acc-title" style="margin-top:12px;">کنترل پیامکی خروجی‌ها (P0 تا P7)</div>
+    <div class="sub-acc-title" style="margin-top:12px;">کنترل دستی/خودکار خروجی‌ها</div>
     <div class="grid-2" style="margin-top:6px;">
-      <button class="btn outline sm" onclick="launchSmsCmd('همه خودکار')">همه خروجی‌ها خودکار</button>
-      <button class="btn danger-outline sm" onclick="launchSmsCmd('توقف سروو')">توقف اضطراری سروو</button>
+      <button class="btn outline sm" onclick="launchSmsCmd('${cmd('همه خودکار', 'ALL AUTO')}')">همه خروجی‌ها خودکار</button>
+      <button class="btn danger-outline sm" onclick="launchSmsCmd('${cmd('توقف سروو', 'SERVO STOP')}')">توقف اضطراری سروو</button>
     </div>
     <div class="sms-rel-list">
-      ${SMS_RELAY_ROWS.map(([code, title]) => `
+      ${SMS_RELAY_ROWS.map(([title, faKey, enKey]) => {
+        const k = isEn ? enKey : faKey;
+        return `
         <div class="sms-rel-row">
-          <div class="sms-rel-lbl"><strong>${code}</strong><span>${title}</span></div>
+          <div class="sms-rel-lbl"><span>${title}</span></div>
           <div class="sms-rel-btns">
-            <button class="btn primary sm" onclick="launchSmsCmd('${code} روشن')">روشن</button>
-            <button class="btn outline sm" onclick="launchSmsCmd('${code} خودکار')">خودکار</button>
-            <button class="btn danger-outline sm" onclick="launchSmsCmd('${code} خاموش')">خاموش</button>
+            <button class="btn primary sm" onclick="launchSmsCmd('${k} ${cmd('روشن', 'ON')}')">روشن</button>
+            <button class="btn outline sm" onclick="launchSmsCmd('${k} ${cmd('خودکار', 'AUTO')}')">خودکار</button>
+            <button class="btn danger-outline sm" onclick="launchSmsCmd('${k} ${cmd('خاموش', 'OFF')}')">خاموش</button>
           </div>
-        </div>
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="sub-acc-title" style="margin-top:12px;">تنظیم کامل حالت خودکار خروجی‌ها با پیامک</div>
+    <div class="sms-rel-list" style="max-height:280px;">
+      ${SMS_AUTO_SCHEMAS.map(sc => `
+        <details class="adv-details" style="background:#f8fafc;">
+          <summary>${sc.title}</summary>
+          <div class="grid-2" style="margin-top:6px;">
+            ${sc.fields.map(f => {
+              const v = getSmsAutoVal(sc.ch, f);
+              if (f.t === 'bool') {
+                return `<label class="switch-row" style="grid-column:1/-1;margin:0;"><span>${f.lbl}</span><input type="checkbox" id="scfg-${sc.ch}-${f.k}" class="chk" ${v === '1' ? 'checked' : ''} onchange="updateChAutoSmsPreview(${sc.ch})"></label>`;
+              }
+              if (f.t === 'sel') {
+                return `<div class="field"><label>${f.lbl}</label><select id="scfg-${sc.ch}-${f.k}" onchange="updateChAutoSmsPreview(${sc.ch})">${f.opts.map(([ov, ot]) => `<option value="${ov}" ${v === ov ? 'selected' : ''}>${ot}</option>`).join('')}</select></div>`;
+              }
+              return `<div class="field"><label>${f.lbl}</label><input type="${f.t === 'time' ? 'text' : 'number'}" ${f.step ? `step="${f.step}"` : ''} id="scfg-${sc.ch}-${f.k}" dir="ltr" value="${escHtml(v)}" placeholder="${f.t === 'time' ? '08:00' : ''}" oninput="updateChAutoSmsPreview(${sc.ch})"></div>`;
+            }).join('')}
+          </div>
+          <div id="scfg-prev-${sc.ch}" class="info-note mt-8" dir="${isEn ? 'ltr' : 'rtl'}" style="font-size:11.5px;word-break:break-word;"></div>
+          <button type="button" class="btn primary sm full mt-8" onclick="launchChAutoSms(${sc.ch})">ارسال پیامک تنظیمات ${sc.title}</button>
+        </details>
       `).join('')}
     </div>
     <div class="btn-row mt-8">
       <button class="btn ghost full" onclick="closeModal()">بستن</button>
     </div>
   `);
+  SMS_AUTO_SCHEMAS.forEach(sc => updateChAutoSmsPreview(sc.ch));
 }
 
 function launchSmsCmd(cmdText) {
