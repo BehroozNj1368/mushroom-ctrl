@@ -4740,6 +4740,17 @@ function restoreBackupFromFile(inp) {
 // =====================================================================
 // پنل آفلاین کنترل پیامکی از راه دور (کارکرد روی گوشی حتی خارج از سالن)
 // =====================================================================
+const SMS_RELAY_ROWS = [
+  ['P0', 'فن کولر'],
+  ['P1', 'پمپ کولر'],
+  ['P2', 'فن اگزوز'],
+  ['P3', 'شیر مهپاش'],
+  ['P4', 'سروو بخاری'],
+  ['P5', 'فن هوای تازه'],
+  ['P6', 'سرمایش کمکی'],
+  ['P7', 'روشنایی سالن']
+];
+
 function openOfflineSmsModal() {
   const savedPhone = lsGet('mh_sim_phone', '');
   const savedGuest = lsGet('mh_guest_pass', '');
@@ -4768,6 +4779,23 @@ function openOfflineSmsModal() {
       <button class="btn ghost sm" onclick="launchSmsCmd('وایفای خاموش')">خاموش کردن شبکه بی‌سیم</button>
       <button class="btn ghost sm" onclick="launchGuestSms()">ورود با رمز مهمان</button>
       <button class="btn danger-outline sm" onclick="launchSmsCmd('خروج')">خروج از دسترسی مهمان</button>
+    </div>
+    <div class="sub-acc-title" style="margin-top:12px;">کنترل پیامکی خروجی‌ها (P0 تا P7)</div>
+    <div class="grid-2" style="margin-top:6px;">
+      <button class="btn outline sm" onclick="launchSmsCmd('همه خودکار')">همه خروجی‌ها خودکار</button>
+      <button class="btn danger-outline sm" onclick="launchSmsCmd('توقف سروو')">توقف اضطراری سروو</button>
+    </div>
+    <div class="sms-rel-list">
+      ${SMS_RELAY_ROWS.map(([code, title]) => `
+        <div class="sms-rel-row">
+          <div class="sms-rel-lbl"><strong>${code}</strong><span>${title}</span></div>
+          <div class="sms-rel-btns">
+            <button class="btn primary sm" onclick="launchSmsCmd('${code} روشن')">روشن</button>
+            <button class="btn outline sm" onclick="launchSmsCmd('${code} خودکار')">خودکار</button>
+            <button class="btn danger-outline sm" onclick="launchSmsCmd('${code} خاموش')">خاموش</button>
+          </div>
+        </div>
+      `).join('')}
     </div>
     <div class="btn-row mt-8">
       <button class="btn ghost full" onclick="closeModal()">بستن</button>
